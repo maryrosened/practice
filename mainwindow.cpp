@@ -47,6 +47,7 @@ MainWindow::MainWindow(QWidget *parent)
         appendToLog(sender, message, "");
     });
 
+
     // 2. Ловим входящие сообщения из сети
     connect(networkManager, &ChatNetworkManager::messageReceived, this, [this](const QString &finalChatKey, const QString &logSender, const QString &messageText) {
 
@@ -114,7 +115,6 @@ MainWindow::MainWindow(QWidget *parent)
     storageManager->loadChats();
 
     // Устанавливаем фокус по умолчанию на Группу
-    currentActiveChat = QString::fromUtf8("Группа");
     currentChatPeerName = "";
 
 }
@@ -129,6 +129,11 @@ void MainWindow::on_sendMessage_clicked()
 {
     QString message = ui->inputMessage->text().trimmed();
     if (message.isEmpty()) return;
+
+    if (ProtocolUtils::containsForbiddenChars(message)) {
+        QMessageBox::warning(this, QString::fromUtf8("Внимание"), ProtocolUtils::forbiddenCharsWarning());
+        return;
+    }
 
     // Определяем, является ли текущий чат групповой беседой
     QStringList members = storageManager->getGroupMembers(this->currentActiveChat);
@@ -195,13 +200,13 @@ void MainWindow::on_profile_clicked()
         this->myNickname = dialog.getNickname();
         this->myAboutMe = dialog.getAboutMe();
 
-        // 5. И отдаем менеджеру на запись в файл profile.txt
         storageManager->saveProfileToFile(this->myNickname, "my_avatar.png", this->myAboutMe);
-
-        // 6. Обновляем никнейм в сетевом менеджере, чтобы друзья увидели изменения
         networkManager->updateNickname(this->myNickname);
 
-        qDebug() << "✅ Профиль успешно изменен локально!";
+        // НОВОЕ: рассылаем обновлённый профиль всем подключённым друзьям
+        networkManager->broadcastMyProfile();
+
+        qDebug() << "✅ Профиль успешно изменен локально и разослан друзьям!";
     }
 }
 
@@ -228,32 +233,24 @@ void MainWindow::on_contactsList_itemClicked(QListWidgetItem *item)
 
     QString friendName = item->text().trimmed();
 
-    qDebug() << "🎯 UI: Кликнули на" << friendName << ", запрашиваем актуальный профиль у сети...";
-
-    // 1. ОТПРАВЛЯЕМ СЕТЕВОЙ ЗАПРОС: Вместо рассылки всем, пинаем сокет конкретно этого друга
-    networkManager->requestProfileFromPeer(friendName); // [INDEX]
-
-    // 2. ОЖИДАНИЕ СЕТЕВОГО ОТВЕТА (50 миллисекунд)
-    // Создаем локальный цикл обработки событий, чтобы приложение не зависло, пока ждет байты Base64
-    QEventLoop loop;
-    QTimer::singleShot(50, &loop, &QEventLoop::quit);
-    loop.exec(); // Программа мягко ждет здесь сотые доли секунды, давая onTcpReadyRead сохранить кэш профиля
-
-    // 3. ЧИТАЕМ ОБНОВЛЕННЫЕ ДАННЫЕ ДРУГА С ДИСКА
-    QString friendUid = "";
-    QStringList friendData = storageManager->getFriendDataByName(friendName, friendUid); // [INDEX]
-
-    QString aboutMe = "Пользователь не оставил информацию о себе.";
-    QString avatarCachePath = "";
-
-    if (!friendData.isEmpty()) {
-        aboutMe = friendData[2]; // Индекс 2 — это графа "О себе" [INDEX]
-        avatarCachePath = "cache_profiles/" + friendUid + ".png"; // Путь к аватарке по её UID! [INDEX]
+    // 1. Сначала показываем то, что уже есть в локальном кэше (работает и
+    //    для оффлайн-друзей — раньше эта ветка отсутствовала, и профиль
+    //    можно было открыть только пока человек в сети).
+    QString cachedUid;
+    QStringList cached = storageManager->getFriendDataByName(friendName, cachedUid);
+    if (!cached.isEmpty()) {
+        QString cachedAboutMe = cached.value(2);
+        QString cachedAvatarPath = "cache_profiles/" + cachedUid + ".png";
+        FriendProfile friendDialog(friendName, cachedAboutMe, cachedAvatarPath, this);
+        friendDialog.exec();
+    } else {
+        QMessageBox::information(this, QString::fromUtf8("Профиль"),
+            QString::fromUtf8("Профиль %1 ещё не получен. Он появится, как только %1 будет в сети.").arg(friendName));
     }
 
-    // 4. ОТКРЫВАЕМ ОКНО: Теперь оно гарантированно откроется со свежими данными и картинкой
-    FriendProfile friendDialog(friendName, aboutMe, avatarCachePath, this); // [INDEX]
-    friendDialog.exec(); // [INDEX]
+    // 2. Параллельно просим свежую версию, если человек сейчас на связи —
+    //    придёт profileReceived и обновит кэш к следующему разу.
+    networkManager->requestProfileFromPeer(friendName);
 }
 
 

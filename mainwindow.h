@@ -7,14 +7,13 @@
 #include <QListWidgetItem>
 #include <QMap>
 #include <QUuid>
-#include <QEventLoop>
-#include <QTimer>
 
 #include "profiledialog.h"
 #include "createchat.h"
 #include "chatstoragemanager.h"
 #include "chatnetworkmanager.h"
 #include "friendprofile.h"
+#include "protocolutils.h"
 
 QT_BEGIN_NAMESPACE
 namespace Ui { class MainWindow; }
@@ -38,7 +37,6 @@ private slots:
     void on_addContacts_clicked();
     void on_chatsList_itemClicked(QListWidgetItem *item);
     void on_chat_pushButton_clicked();
-
 private:
     // === Вспомогательные интерфейсные методы ===
     void appendToLog(const QString &sender, const QString &message, const QString &avatarPathOrName);

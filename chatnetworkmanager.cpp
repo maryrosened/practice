@@ -3,17 +3,10 @@
 ChatNetworkManager::ChatNetworkManager(QObject *parent)
     : QObject{parent}
 {
-    // Инициализируем объекты (в конструкторе пока просто выделяем память)
-    TcpServer = new QTcpServer(this);
-    udpRadarSocket = new QUdpSocket(this);
-    broadcastTimer = new QTimer(this);
-    cleanupTimer = new QTimer(this);
-
-    // Связываем внутренние сигналы сокетов и таймеров с методами менеджера
-    connect(TcpServer, &QTcpServer::newConnection, this, &ChatNetworkManager::onNewTcpConnection);
-    connect(udpRadarSocket, &QUdpSocket::readyRead, this, &ChatNetworkManager::readRadarSignal);
-    connect(broadcastTimer, &QTimer::timeout, this, &ChatNetworkManager::sendRadarSignal);
-    connect(cleanupTimer, &QTimer::timeout, this, &ChatNetworkManager::slotCleanupOfflineUsers);
+    // Сокеты и таймеры создаются один раз, в startNetwork() — не здесь.
+    // Раньше они создавались и тут, и там: startNetwork() перезаписывал
+    // указатели заново, а первый набор объектов (в т.ч. уже слушающий
+    // TcpServer) оставался висеть в памяти до удаления менеджера.
 }
 
 ChatNetworkManager::~ChatNetworkManager()
@@ -36,53 +29,42 @@ ChatNetworkManager::~ChatNetworkManager()
 
 void ChatNetworkManager::startNetwork(const QString &nickname, const QByteArray &uid)
 {
-    // Запоминаем ник и UUID локального пользователя внутри сети
     myNickname = nickname;
     localUniqueId = uid;
 
-    // 1. Инициализируем сокеты и таймеры (выделяем память)
     TcpServer = new QTcpServer(this);
     udpRadarSocket = new QUdpSocket(this);
     broadcastTimer = new QTimer(this);
     cleanupTimer = new QTimer(this);
 
-    // 2. Настраиваем внутренние сетевые коннекты менеджера
     connect(TcpServer, &QTcpServer::newConnection, this, &ChatNetworkManager::onNewTcpConnection);
     connect(udpRadarSocket, &QUdpSocket::readyRead, this, &ChatNetworkManager::readRadarSignal);
     connect(broadcastTimer, &QTimer::timeout, this, &ChatNetworkManager::sendRadarSignal);
     connect(cleanupTimer, &QTimer::timeout, this, &ChatNetworkManager::slotCleanupOfflineUsers);
 
-    // 3. Привязываем UDP-радар к порту
     udpRadarSocket->bind(broadcastPort, QUdpSocket::ShareAddress | QUdpSocket::ReuseAddressHint);
-
-    // 4. Настраиваем интервалы таймеров
     broadcastTimer->setInterval(broadcastInterval);
 
-    // Ищем доступные физические сетевые карты компьютера
     updateNetworkAddresses();
 
-    // 5. Автоматический запуск TCP-сервера с поддержкой тестов на 1 ПК
-    int myWorkingPort = fixedTcpPort;
-    if (myNickname == QString::fromUtf8("Анчоус")) {
-        myWorkingPort = fixedTcpPort;
-    } else if (!myNickname.isEmpty()) {
-        myWorkingPort = fixedTcpPort + 1;
-    }
-
-    if (!TcpServer->listen(QHostAddress::AnyIPv4, myWorkingPort)) {
-        // Если порт жестко занят, ОС выдаст любой свободный
+    // Обычно TCP-сервер просто слушает fixedTcpPort. Единственное исключение —
+    // ручной локальный тест: если запустить два экземпляра приложения на одной
+    // машине, оба захотят один и тот же порт. debugFirstInstanceNickname ниже —
+    // явный переключатель для такого теста; в обычной сети он не участвует.
+    // Пытаемся занять стандартный порт. Если занят — ОС выделит любой свободный.
+    if (!TcpServer->listen(QHostAddress::AnyIPv4, fixedTcpPort)) {
         TcpServer->listen(QHostAddress::AnyIPv4, 0);
         emit systemLogMessage(QString::fromUtf8("Система"),
-                              QString::fromUtf8("Ошибка запуска фиксированного порта. Выделен порт: ") + QString::number(TcpServer->serverPort()));
+                              QString::fromUtf8("Порт %1 занят, выделен случайный: %2")
+                                  .arg(fixedTcpPort)
+                                  .arg(TcpServer->serverPort()));
     } else {
-        qDebug() << "TCP-сервер успешно слушает порт:" << TcpServer->serverPort();
+        qDebug() << "TCP-сервер слушает порт:" << TcpServer->serverPort();
     }
 
-    // 6. Запускаем фоновые таймеры
     broadcastTimer->start();
-    cleanupTimer->start(4000); // Раз в 4 секунды проверяем, кто ушел из сети
+    cleanupTimer->start(4000); // раз в 4 секунды проверяем, кто ушёл из сети
 
-    // Сигнализируем главному окну, что сеть успешно поднята!
     emit systemLogMessage(QString::fromUtf8("Система"),
                           QString::fromUtf8("Чат автоматически запущен. Ищем собеседников..."));
 }
@@ -91,41 +73,50 @@ void ChatNetworkManager::updateNickname(const QString &newNickname) {
     myNickname = newNickname; // Сеть перезаписывает имя в своей памяти
 }
 
+// Формат пакета сообщения одинаковый для всех трёх типов чата:
+//   sender;TYPE;target;msgId;senderId;message
+// message всегда идёт последним полем и собирается из "хвоста" через join(";"),
+// поэтому даже если бы в нём оказался ';', индексы предыдущих полей не съедут
+// (на входе UI всё равно запрещает ';' — см. ProtocolUtils::containsForbiddenChars).
 void ChatNetworkManager::sendMessage(const QString &activeChat, const QString &message,
                                      bool isGroup, const QStringList &members)
 {
     QString senderName = myNickname.isEmpty() ? "Аноним" : myNickname;
     QString messageUniqueId = QString::fromUtf8(localUniqueId) + "_" + QDateTime::currentDateTime().toString("yyyyMMddhhmmsszzz");
+    QString senderIdStr = QString::fromUtf8(localUniqueId);
 
     QString packetText;
 
     if (isGroup) {
-        // Беседа
-        QString membersStr = members.join(",");
-        QString targetWithMembers = activeChat + ":" + membersStr;
-        packetText = QString("%1;БЕСЕДА;%2;%3;%4\n")
-                         .arg(senderName)
-                         .arg(targetWithMembers)
-                         .arg(message)
-                         .arg(messageUniqueId);
+        QString targetWithMembers = activeChat + ":" + members.join(",");
+        packetText = QString("%1;БЕСЕДА;%2;%3;%4;%5\n")
+                         .arg(senderName, targetWithMembers, messageUniqueId, senderIdStr, message);
 
         QByteArray packetData = packetText.toUtf8();
-        // Отправляем всем участникам (кроме себя, себя в списке сокетов нет)
+        // Отправляем всем участникам беседы, которые сейчас на связи.
+        // Раньше для тех, кто ещё не был подключён/идентифицирован в этот
+        // момент, пакет просто молча терялся — теперь он так же уходит в
+        // offlineBuffer и досылается, когда соединение с ними появится
+        // (см. flushOfflineBufferTo).
+        QSet<QString> delivered;
         for (QTcpSocket *socket : authenticatedPeers) {
             if (socket && socket->state() == QAbstractSocket::ConnectedState) {
                 QString peerName = socket->property("peerName").toString();
                 if (members.contains(peerName)) {
                     socket->write(packetData);
+                    delivered.insert(peerName);
                 }
+            }
+        }
+        for (const QString &member : members) {
+            if (member != senderName && !delivered.contains(member)) {
+                offlineBuffer[member].append(packetText);
             }
         }
     }
     else if (activeChat == "Группа" || activeChat == "Grup") {
-        // Старый общий чат
-        packetText = QString("%1;ГРУППА;Группа;%2;%3\n")
-                         .arg(senderName)
-                         .arg(message)
-                         .arg(messageUniqueId);
+        packetText = QString("%1;ГРУППА;Группа;%2;%3;%4\n")
+                         .arg(senderName, messageUniqueId, senderIdStr, message);
         QByteArray packetData = packetText.toUtf8();
         for (QTcpSocket *socket : authenticatedPeers) {
             if (socket && socket->state() == QAbstractSocket::ConnectedState) {
@@ -135,11 +126,8 @@ void ChatNetworkManager::sendMessage(const QString &activeChat, const QString &m
     }
     else {
         // Личное сообщение
-        packetText = QString("%1;ЛИЧНО;%2;%3;%4\n")
-                         .arg(senderName)
-                         .arg(activeChat)
-                         .arg(message)
-                         .arg(messageUniqueId);
+        packetText = QString("%1;ЛИЧНО;%2;%3;%4;%5\n")
+                         .arg(senderName, activeChat, messageUniqueId, senderIdStr, message);
         QByteArray packetData = packetText.toUtf8();
         bool found = false;
         for (QTcpSocket *socket : authenticatedPeers) {
@@ -152,6 +140,8 @@ void ChatNetworkManager::sendMessage(const QString &activeChat, const QString &m
             }
         }
         if (!found) {
+            // См. известное ограничение у объявления offlineBuffer в .h:
+            // буфер ключуется по имени, а не по UID.
             offlineBuffer[activeChat].append(packetText);
         }
     }
@@ -187,32 +177,41 @@ void ChatNetworkManager::onTcpReadyRead()
         if (incomingText.isEmpty()) continue;
 
         QStringList parts = incomingText.split(";");
-        // Базовая проверка: в любом корректном пакете должно быть минимум 5 частей
-        if (parts.size() < 5) continue;
+        if (parts.size() < 2) continue; // нужен как минимум sender;TYPE
 
-        // Эти два поля одинаковы и для сообщений, и для профиля
+        // Эти два поля одинаковы для всех типов пакетов
         QString senderName = parts[0].trimmed();
-        QString chatType   = parts[1].trimmed(); // БЕСЕДА, ЛИЧНО или PROFILE
+        QString chatType   = parts[1].trimmed(); // БЕСЕДА, ГРУППА, ЛИЧНО, PROFILE, REQ_PROFILE, HELLO
 
         if (chatType == "REQ_PROFILE") {
-            qDebug() << "🎯 СЕТЬ: У нас попросили актуальный профиль. Отправляем обратно...";
-            sendMyProfileToPeer(senderSocket); // Отвечаем сокету
-            continue; // Переходим к следующей строке в буфере сокета
+            sendMyProfileToPeer(senderSocket);
+            continue;
+        }
+
+        if (chatType == "HELLO") {
+            // Отправляется сразу после connectToHost() инициирующей стороной
+            // (см. readRadarSignal), чтобы принимающая сторона тоже узнала,
+            // кто это, и не пыталась открыть встречное соединение сама, а
+            // заодно могла сразу выгрузить для него офлайн-буфер.
+            if (parts.size() < 3) continue;
+            QByteArray peerId = parts[2].trimmed().toUtf8();
+
+            senderSocket->setProperty("peerId", peerId);
+            senderSocket->setProperty("peerName", senderName);
+            flushOfflineBufferTo(senderSocket, senderName);
+            continue;
         }
 
         if (chatType == "PROFILE") {
-            // Согласно методу sendMyProfileToPeer:
-            // parts[0] = Ник
-            // parts[1] = PROFILE
-            // parts[2] = О себе
-            // parts[3] = Картинка Base64
-            // parts[4] = UID пользователя
+            // Раскладка пакета (см. sendMyProfileToPeer):
+            // sender;PROFILE;aboutMe;avatarBase64;uid
+            if (parts.size() < 5) continue;
 
-            QString friendAboutMe = parts[2].trimmed(); // Теперь тут строго "О себе"!
-            QString base64Data    = parts[3].trimmed(); // Тут строго картинка
-            QString friendUID     = parts[4].trimmed(); // Тут строго UID
+            QString friendAboutMe = parts[2].trimmed();
+            QString base64Data    = parts[3].trimmed();
+            QString friendUID     = parts[4].trimmed();
 
-            qDebug() << "📥 СЕТЬ: Получен профиль от" << senderName << "Описание:" << friendAboutMe;
+            qDebug() << "СЕТЬ: получен профиль от" << senderName;
 
             QDir dir;
             if (!dir.exists("cache_profiles")) dir.mkdir("cache_profiles");
@@ -224,30 +223,35 @@ void ChatNetworkManager::onTcpReadyRead()
                 friendAvatarFile.close();
             }
 
-            // Сохраняем в единую базу правильные данные
             storageManager->saveFriendProfileData(friendUID, senderName, friendAboutMe);
 
-            continue; // Профиль обработан, читаем следующую строку
+            QString avatarCachePath = "cache_profiles/" + friendUID + ".png";
+            emit profileReceived(senderName, friendAboutMe, avatarCachePath);
+            continue;
         }
 
-        // Сюда программа дойдет, ТОЛЬКО если chatType НЕ равен "PROFILE"
-        QString targetChat     = parts[2].trimmed();
-        QByteArray msgSenderId = parts[4].toUtf8().trimmed();
+        // Раскладка пакета сообщения: sender;TYPE;target;msgId;senderId;message
+        // message — всегда "хвост" (parts.mid(5)), поэтому индексы 0..4 не съезжают,
+        // даже если бы message содержал ';' (хотя UI это уже не даёт ввести).
+        if (parts.size() < 6) continue;
 
-        // Сборка текста сообщения (на случай, если пользователь сам ввел символ ';')
-        QStringList messageParts = parts.mid(3);
-        messageParts.removeLast(); // Удаляем ID сообщения из хвоста текста
-        QString messageText = messageParts.join(";");
+        QString targetChat        = parts[2].trimmed();
+        QByteArray msgUniqueId    = parts[3].trimmed().toUtf8();
+        QByteArray msgSenderId    = parts[4].trimmed().toUtf8();
+        QString messageText       = parts.mid(5).join(";");
 
-        // Отфильтровываем свои собственные сообщения (на случай, если они вернутся)
+        // Отфильтровываем свои же сообщения (например, если они вернутся эхом)
         if (msgSenderId == localUniqueId) continue;
 
-        // Фильтр дублей (защита от локальных и сетевых повторов)
-        if (processedMsgIds.contains(msgSenderId)) continue;
-        processedMsgIds.append(msgSenderId);
-        if (processedMsgIds.size() > 50) processedMsgIds.removeFirst(); // достаточно 50 ID
+        // Фильтр дублей — по уникальному ID сообщения, а не по ID отправителя,
+        // иначе второе и все последующие сообщения от одного человека тихо
+        // отбрасывались бы как "дубликат".
+        if (processedMsgIds.contains(msgUniqueId)) continue;
+        processedMsgIds.append(msgUniqueId);
+        if (processedMsgIds.size() > 200) processedMsgIds.removeFirst();
 
         senderSocket->setProperty("peerName", senderName);
+        senderSocket->setProperty("peerId", msgSenderId);
 
         QString finalChatKey;
         QString logSender;
@@ -303,14 +307,14 @@ void ChatNetworkManager::onTcpDisconnected()
         peerName = QString::fromUtf8("Кто-то");
     }
 
-    // ВЫСТРЕЛИВАЕМ СИГНАЛОМ: Сообщаем главному окну, что пользователя нужно проводить из чата
+    // Сообщаем главному окну, что пользователя нужно убрать из чата
     emit systemLogMessage(QString::fromUtf8("Система"),
                           peerName + QString::fromUtf8(" покинул сеть. Канал связи закрыт."));
 
-    // Удаляем сокет из нашего внутреннего сетевого пула менеджера
+    // Удаляем сокет из внутреннего пула менеджера
     authenticatedPeers.removeAll(senderSocket);
 
-    // Безопасно удаляем сам объект сокета из оперативной памяти
+    // deleteLater(), а не delete: сокет мог сам быть отправителем текущего сигнала
     senderSocket->deleteLater();
 }
 
@@ -325,7 +329,7 @@ void ChatNetworkManager::sendRadarSignal()
     // Формируем пинг-строку: chat_ping:Имя;Порт;ID
     QString pingMessage = QString("chat_ping:%1;%2;%3")
                               .arg(myNickname)
-                              .arg(fixedTcpPort)
+                              .arg(TcpServer->serverPort())
                               .arg(QString::fromUtf8(localUniqueId));
 
     QByteArray datagram = pingMessage.toUtf8();
@@ -365,19 +369,18 @@ void ChatNetworkManager::readRadarSignal()
 
             if (peerId == localUniqueId) continue;
 
-            // === КЛАССИЧЕСКИЙ СЕТЕВОЙ МОНИТОРИНГ ОНЛАЙНА ===
             if (onlinePeers.contains(peerId)) {
                 onlinePeers[peerId].lastSeen = QDateTime::currentDateTime();
 
                 if (onlinePeers[peerId].name != peerName) {
                     onlinePeers[peerId].name = peerName;
 
-                    // ВЫСТРЕЛИВАЕМ СИГНАЛОМ: Пользователь в сети изменил свой ник!
+                    // пользователь сменил ник, не переподключаясь
                     emit peerOnlineChanged(peerId, peerName, senderIp, true);
                 }
             }
             else {
-                // Запоминаем данные пользователя в чистую подкапотную структуру (БЕЗ QListWidgetItem)
+                // Новый пользователь в сети
                 PeerInfo info;
                 info.name = peerName;
                 info.ip = senderIp;
@@ -385,13 +388,12 @@ void ChatNetworkManager::readRadarSignal()
                 info.lastSeen = QDateTime::currentDateTime();
                 onlinePeers[peerId] = info;
 
-                // ВЫСТРЕЛИВАЕМ СИГНАЛАМИ НАРУЖУ: Пускай MainWindow само рисует его на экране!
                 emit peerOnlineChanged(peerId, peerName, senderIp, true);
                 emit systemLogMessage(QString::fromUtf8("Система"),
                                       QString::fromUtf8("Пользователь %1 обнаружен в сети.").arg(peerName));
             }
 
-            // === НАДЕЖНОЕ ПОДКЛЮЧЕНИЕ ПО TCP ===
+            // Устанавливаем TCP-соединение с новым пиром, если его ещё нет
             bool alreadyConnected = false;
             for (QTcpSocket *socket : authenticatedPeers) {
                 if (socket->property("peerId").toByteArray() == peerId) {
@@ -400,26 +402,31 @@ void ChatNetworkManager::readRadarSignal()
                 }
             }
 
-            if (!alreadyConnected && peerTcpPort > 0) {
+            // ВАЖНО: оба пира одновременно видят UDP-пинг друг друга и раньше
+            // оба пытались открыть TCP-соединение навстречу — получалось два
+            // (а то и больше) соединения на одну пару людей, они конфликтовали,
+            // часть рвалась, и это давало бесконечный спам connect/disconnect.
+            // Договариваемся детерминированно: подключается только тот, у кого
+            // UID меньше — тогда соединение открывается ровно один раз.
+            bool weShouldInitiate = localUniqueId < peerId;
+
+            if (!alreadyConnected && peerTcpPort > 0 && weShouldInitiate) {
                 QTcpSocket *newClientSocket = new QTcpSocket(this);
                 newClientSocket->setProperty("peerId", peerId);
                 newClientSocket->setProperty("peerName", peerName);
 
-                // Коннектим к методам СЕТЕВОГО МЕНЕДЖЕРА
                 connect(newClientSocket, &QTcpSocket::readyRead, this, &ChatNetworkManager::onTcpReadyRead);
                 connect(newClientSocket, &QTcpSocket::disconnected, this, &ChatNetworkManager::onTcpDisconnected);
 
-                // Выгрузка оффлайн-буфера при успешном коннекте
                 connect(newClientSocket, &QTcpSocket::connected, this, [this, newClientSocket, peerName]() {
-                    qDebug() << "🔌 СЕТЬ: TCP-канал успешно открыт с" << peerName << ". Проверяем почту...";
-                    if (offlineBuffer.contains(peerName) && !offlineBuffer[peerName].isEmpty()) {
-                        for (const QString &oldPacket : offlineBuffer[peerName]) {
-                            newClientSocket->write(oldPacket.toUtf8());
-                            newClientSocket->flush();
-                        }
-                        offlineBuffer[peerName].clear();
-                        qDebug() << "🔌 СЕТЬ: Все отложенные сообщения успешно доставлены.";
-                    }
+                    // Представляемся принимающей стороне сразу же, чтобы она
+                    // тоже могла пометить сокет peerId/peerName и не пыталась
+                    // открыть встречное соединение (см. HELLO в onTcpReadyRead)
+                    QString helloPacket = QString("%1;HELLO;%2\n").arg(myNickname, QString::fromUtf8(localUniqueId));
+                    newClientSocket->write(helloPacket.toUtf8());
+
+                    qDebug() << "СЕТЬ: TCP-канал открыт с" << peerName << ", проверяем офлайн-буфер";
+                    flushOfflineBufferTo(newClientSocket, peerName);
                 });
 
                 newClientSocket->connectToHost(senderIp, peerTcpPort);
@@ -450,6 +457,18 @@ void ChatNetworkManager::slotCleanupOfflineUsers()
                                   QString::fromUtf8("Пользователь %1 покинул сеть.").arg(name));
         }
     }
+}
+
+void ChatNetworkManager::flushOfflineBufferTo(QTcpSocket *socket, const QString &peerName)
+{
+    if (!offlineBuffer.contains(peerName) || offlineBuffer[peerName].isEmpty()) return;
+
+    for (const QString &oldPacket : offlineBuffer[peerName]) {
+        socket->write(oldPacket.toUtf8());
+        socket->flush();
+    }
+    offlineBuffer[peerName].clear();
+    qDebug() << "СЕТЬ: отложенные сообщения для" << peerName << "доставлены";
 }
 
 // Поиск доступных сетевых карт

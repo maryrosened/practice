@@ -9,6 +9,7 @@
 #include <QMessageBox>
 
 #include "chatstoragemanager.h"
+#include "protocolutils.h"
 
 namespace Ui {
 class ProfileDialog;

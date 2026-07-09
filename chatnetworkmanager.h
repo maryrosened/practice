@@ -10,6 +10,7 @@
 #include <QDateTime>
 #include <QMap>
 #include <QList>
+#include <QSet>
 #include <QNetworkInterface>
 #include <QNetworkAddressEntry>
 #include <QFile>
@@ -23,9 +24,11 @@ class ChatNetworkManager : public QObject
     Q_OBJECT
 public:
     explicit ChatNetworkManager(QObject *parent = nullptr);
-    ~ChatNetworkManager(); // Это деструктор, он сработает при уничтожении менеджера
+    ~ChatNetworkManager();
 
-    // Методы управления сетью из главного окна
+    // Методы управления сетью из главного окна.
+    // startNetwork() — единственное место, где реально создаются сокеты/таймеры
+    // и открывается порт. Конструктор этого не делает (см. .cpp).
     void startNetwork(const QString &nickname, const QByteArray &uid);
     void updateNickname(const QString &newNickname);
     void sendMessage(const QString &chatName, const QString &message, bool isGroup, const QStringList &members);    void sendMyProfileToPeer(QTcpSocket *socket);
@@ -37,6 +40,7 @@ signals:
     void systemLogMessage(const QString &sender, const QString &message);
     void messageReceived(const QString &chatKey, const QString &sender, const QString &message);
     void peerOnlineChanged(const QByteArray &id, const QString &name, const QHostAddress &ip, bool isOnline);
+    void profileReceived(const QString &friendName, const QString &aboutMe, const QString &avatarPath);
 
 private slots:
     // Внутренние сетевые слоты менеджера
@@ -49,6 +53,7 @@ private slots:
 
 private:
     void updateNetworkAddresses();
+    void flushOfflineBufferTo(QTcpSocket *socket, const QString &peerName);
 
 private:
 
@@ -63,7 +68,17 @@ private:
     // Списки и буферы
     QList<QTcpSocket*> authenticatedPeers;
     QList<QHostAddress> realBroadcastAddresses;
+
+    // ВАЖНО (известное ограничение): буфер офлайн-сообщений ключуется по НИКУ,
+    // а не по UID пользователя. Если адресат сменит ник, пока не в сети,
+    // отложенные сообщения для него "потеряются". Полноценное решение — завести
+    // сквозной UID-ключ и в chats.txt/contacts.txt, а не только в сети; это
+    // отдельный рефакторинг схемы хранения, выходящий за рамки текущей правки.
     QMap<QString, QStringList> offlineBuffer;
+
+    // Список ID уже обработанных сообщений (реальный messageUniqueId из пакета,
+    // не UID отправителя) — защита от повторной обработки одного и того же
+    // сообщения, если оно почему-то придёт дважды.
     QList<QByteArray> processedMsgIds;
 
     // Данные нашего пользователя (нужны для формирования пакетов)

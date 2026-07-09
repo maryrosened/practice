@@ -21,7 +21,8 @@ HEADERS += \
     createchat.h \
     friendprofile.h \
     mainwindow.h \
-    profiledialog.h
+    profiledialog.h \
+    protocolutils.h
 
 FORMS += \
     createchat.ui \

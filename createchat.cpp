@@ -60,6 +60,11 @@ void CreateChat::on_createChat_pushButton_clicked()
         return;
     }
 
+    if (ProtocolUtils::containsForbiddenChars(getChatName())) {
+        QMessageBox::warning(this, "Внимание", ProtocolUtils::forbiddenCharsWarning());
+        return;
+    }
+
     if (getSelectedContacts().isEmpty()) {
         QMessageBox::warning(this, "Внимание", "Выберите хотя бы одного участника для беседы.");
         return;

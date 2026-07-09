@@ -86,6 +86,12 @@ void ProfileDialog::on_saveProfile_pushButton_clicked()
         return;
     }
 
+    if (ProtocolUtils::containsForbiddenChars(getNickname()) ||
+        ProtocolUtils::containsForbiddenChars(getAboutMe())) {
+        QMessageBox::warning(this, "Ошибка", ProtocolUtils::forbiddenCharsWarning());
+        return;
+    }
+
     // Сохраняем картинку, если пользователь выбрал новую
     QPixmap currentPixmap = ui->avatar_label->pixmap(Qt::ReturnByValue);
     if (!currentPixmap.isNull() && !avatarPath.isEmpty()) {
