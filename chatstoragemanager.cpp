@@ -4,6 +4,30 @@ ChatStorageManager::ChatStorageManager(QObject *parent)
     : QObject{parent}
 {}
 
+//генерация и запись уникального идентификатора пользователям
+QByteArray ChatStorageManager::getPersistentClientId()
+{
+    QFile file("client_id.txt");
+    if (file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        QByteArray id = file.readAll().trimmed();
+        if (!id.isEmpty()) {
+            return id;
+        }
+        file.close();
+    }
+
+    // Если файла нет или он пуст — генерируем новый
+    QUuid newId = QUuid::createUuid();
+    QByteArray id = newId.toByteArray();
+
+    if (file.open(QIODevice::WriteOnly | QIODevice::Text)) {
+        file.write(id);
+        file.close();
+    }
+
+    return id;
+}
+
 
 // Метод для записи истории чата
 void ChatStorageManager::writeMessageToFile(const QString &chatKey, const QString &sender, const QString &message)
@@ -57,7 +81,7 @@ void ChatStorageManager::saveGroupChatToFile(const QString &chatName, const QStr
     if (chatName.isEmpty()) return;
 
     QString membersStr = memberNames.join(",");
-QString record = QStringLiteral("Беседа;") + chatName.trimmed() + ";" + membersStr;
+    QString record = QStringLiteral("Беседа;") + chatName.trimmed() + ";" + membersStr;
     // Проверяем, нет ли уже такой беседы
     QFile checkFile("chats.txt");
     if (checkFile.open(QIODevice::ReadOnly | QIODevice::Text)) {

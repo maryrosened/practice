@@ -13,11 +13,10 @@ MainWindow::MainWindow(QWidget *parent)
     ui->setupUi(this);
     setWindowTitle("Мой еле говорящий чадик");
 
-    // Генерируем уникальный айди для этого запущенного приложения (как в примере Qt)
-    localUniqueId = QUuid::createUuid().toByteArray();
-
-    // === ИНИЦИАЛИЗАЦИЯ И НАСТРОЙКА МЕНЕДЖЕРА ХРАНИЛИЩА ===
     storageManager = new ChatStorageManager(this);
+
+    localUniqueId = storageManager->getPersistentClientId(); // вместо QUuid::createUuid()
+
 
     // Подключаем сигнал: когда менеджер прочитает контакт с диска — UI добавит его на форму
     connect(storageManager, &ChatStorageManager::contactLoaded, this, [this](const QString &name, const QString &ip) {

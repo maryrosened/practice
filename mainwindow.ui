@@ -86,7 +86,7 @@
      </rect>
     </property>
     <property name="currentIndex">
-     <number>2</number>
+     <number>1</number>
     </property>
     <widget class="QWidget" name="tab">
      <attribute name="title">
@@ -105,7 +105,7 @@
     </widget>
     <widget class="QWidget" name="tab_2">
      <attribute name="title">
-      <string>Контакты</string>
+      <string>Друзья</string>
      </attribute>
      <widget class="QListWidget" name="contactsList">
       <property name="geometry">

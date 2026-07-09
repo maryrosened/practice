@@ -9,6 +9,7 @@
 #include <QTextStream>
 #include <QDebug>
 #include <QDir>
+#include <QUuid>
 
 class ChatStorageManager : public QObject
 {
@@ -32,6 +33,9 @@ public:
 
     void saveFriendProfileData(const QString &uid, const QString &nickname, const QString &aboutMe);
     QStringList getFriendDataByName(const QString &searchName, QString &outUid);
+
+    //генерация и запись уникального идентификатора для каждого пользователя
+    QByteArray getPersistentClientId();
 
 
 signals:

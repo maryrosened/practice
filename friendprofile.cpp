@@ -39,3 +39,10 @@ void FriendProfile::on_close_pushButton_clicked()
 {
     accept(); // Закрываем окошко профиля друга
 }
+
+//удаления из друзей
+void FriendProfile::on_deleteContact_pushButton_clicked()
+{
+
+}
+

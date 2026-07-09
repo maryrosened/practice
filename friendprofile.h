@@ -24,6 +24,8 @@ private slots:
 
     void on_close_pushButton_clicked();
 
+    void on_deleteContact_pushButton_clicked();
+
 private:
     Ui::FriendProfile *ui;
 };
