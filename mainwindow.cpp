@@ -19,9 +19,10 @@ MainWindow::MainWindow(QWidget *parent)
 
 
     // Подключаем сигнал: когда менеджер прочитает контакт с диска — UI добавит его на форму
-    connect(storageManager, &ChatStorageManager::contactLoaded, this, [this](const QString &name, const QString &ip) {
+    connect(storageManager, &ChatStorageManager::contactLoaded, this, [this](const QString &uid, const QString &name, const QString &ip) {
+        Q_UNUSED(ip); // IP не используем, но он может пригодиться позже
         QListWidgetItem *item = new QListWidgetItem(name);
-        item->setData(Qt::UserRole, ip);
+        item->setData(Qt::UserRole, uid); // сохраняем UID
         ui->contactsList->addItem(item);
     });
 
@@ -60,7 +61,7 @@ MainWindow::MainWindow(QWidget *parent)
         if (currentActiveChat.trimmed() == finalChatKey.trimmed()) {
             appendToLog(logSender, messageText, "");
         } else {
-            qDebug() << "🙈 UI: Чат свернут. Сообщение тихо ушло в файл истории:" << finalChatKey;
+            qDebug() << "UI: Чат свернут. Сообщение ушло в файл истории:" << finalChatKey;
         }
     });
 
@@ -259,15 +260,19 @@ void MainWindow::on_addContacts_clicked()
     if (!currentOnlineItem) return;
 
     QString name = currentOnlineItem->text();
+    QByteArray uid = currentOnlineItem->data(Qt::UserRole).toByteArray();
 
-    // Проверяем на дубликаты на вкладке Контакты
-    if (!ui->contactsList->findItems(name, Qt::MatchExactly).isEmpty()) return;
+    // Проверяем по UID, а не по имени
+    for (int i = 0; i < ui->contactsList->count(); ++i) {
+        if (ui->contactsList->item(i)->data(Qt::UserRole).toByteArray() == uid)
+            return;
+    }
 
     QListWidgetItem *newContactItem = new QListWidgetItem(name);
+    newContactItem->setData(Qt::UserRole, uid);
     ui->contactsList->addItem(newContactItem);
 
-    // Сохраняем в файл контактов только имя (или пустой IP), пускай менеджер запишет
-    storageManager->saveContactToFile(name, "");
+    storageManager->saveContactToFile(QString::fromUtf8(uid), name, "");
 }
 
 

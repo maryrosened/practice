@@ -136,15 +136,13 @@ QStringList ChatStorageManager::getGroupMembers(const QString &chatName)
 
 
 // Метод для сохранения контакта в файл
-void ChatStorageManager::saveContactToFile(const QString &name, const QString &ip)
+void ChatStorageManager::saveContactToFile(const QString &uid, const QString &name, const QString &ip)
 {
     QFile contactsFile("contacts.txt");
     if (contactsFile.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text)) {
         QTextStream out(&contactsFile);
-
         out.setCodec("UTF-8");
-
-        out << name.trimmed() << ";" << ip.trimmed() << "\n";
+        out << uid.trimmed() << ";" << name.trimmed() << ";" << ip.trimmed() << "\n";
         contactsFile.close();
     }
 }
@@ -161,9 +159,9 @@ void ChatStorageManager::loadContacts()
         if (line.isEmpty()) continue;
 
         QStringList parts = line.split(";");
-        if (parts.size() < 2) continue;
+        if (parts.size() < 3) continue; // uid;name;ip
 
-        emit contactLoaded(parts[0], parts[1]);
+        emit contactLoaded(parts[0], parts[1], parts[2]); // uid, name, ip
     }
     contactsFile.close();
 }
