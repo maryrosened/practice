@@ -94,6 +94,10 @@ MainWindow::MainWindow(QWidget *parent)
         }
     });
 
+    // ==== НОВЫЙ CONNECT ДЛЯ ПРОФИЛЯ ====
+    connect(networkManager, &ChatNetworkManager::profileReceived,
+            this, &MainWindow::onProfileReceived);
+
     // ОДНОЙ СТРОЧКОЙ ЗАПУСКАЕМ ВСЮ СЕТЬ
     networkManager->startNetwork(myNickname, localUniqueId);
 
@@ -231,26 +235,30 @@ void MainWindow::on_contactsList_itemClicked(QListWidgetItem *item)
 {
     if (!item) return;
 
-    QString friendName = item->text().trimmed();
-
-    // 1. Сначала показываем то, что уже есть в локальном кэше (работает и
-    //    для оффлайн-друзей — раньше эта ветка отсутствовала, и профиль
-    //    можно было открыть только пока человек в сети).
-    QString cachedUid;
-    QStringList cached = storageManager->getFriendDataByName(friendName, cachedUid);
-    if (!cached.isEmpty()) {
-        QString cachedAboutMe = cached.value(2);
-        QString cachedAvatarPath = "cache_profiles/" + cachedUid + ".png";
-        FriendProfile friendDialog(friendName, cachedAboutMe, cachedAvatarPath, this);
-        friendDialog.exec();
-    } else {
-        QMessageBox::information(this, QString::fromUtf8("Профиль"),
-            QString::fromUtf8("Профиль %1 ещё не получен. Он появится, как только %1 будет в сети.").arg(friendName));
+    QString uid = item->data(Qt::UserRole).toString();
+    if (uid.isEmpty()) {
+        QMessageBox::warning(this, "Ошибка", "Нет UID для этого контакта.");
+        return;
     }
 
-    // 2. Параллельно просим свежую версию, если человек сейчас на связи —
-    //    придёт profileReceived и обновит кэш к следующему разу.
-    networkManager->requestProfileFromPeer(friendName);
+    // Получаем данные из кэша по UID
+    QString name;
+    QStringList friendData = storageManager->getFriendDataByUid(uid, name); // если такого метода нет, нужно добавить
+    if (friendData.isEmpty()) {
+        QMessageBox::information(this, "Профиль", "Профиль ещё не получен.");
+        return;
+    }
+
+    QString aboutMe = friendData[2];
+    QString avatarPath = "cache_profiles/" + uid + ".png";
+
+    // Создаём диалог с новым конструктором
+    FriendProfile *dialog = new FriendProfile(uid, name, aboutMe, avatarPath, this, this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->show();
+
+    // Запрос свежих данных в фоне
+    networkManager->requestProfileFromPeer(name);
 }
 
 
@@ -273,6 +281,8 @@ void MainWindow::on_addContacts_clicked()
     ui->contactsList->addItem(newContactItem);
 
     storageManager->saveContactToFile(QString::fromUtf8(uid), name, "");
+    //запрашиваем профиль у добавленного друга
+    networkManager->requestProfileFromPeer(name);
 }
 
 
@@ -371,3 +381,38 @@ void MainWindow::on_chat_pushButton_clicked()
     }
 }
 
+//удаление контакта друга
+void MainWindow::deleteFriend(const QString &uid)
+{
+    if (storageManager->removeContactFromFile(uid)) {
+        // Находим и удаляем элемент по UID
+        for (int i = 0; i < ui->contactsList->count(); ++i) {
+            QListWidgetItem *item = ui->contactsList->item(i);
+            if (item->data(Qt::UserRole).toString() == uid) {
+                delete item;
+                break;
+            }
+        }
+    } else {
+        QMessageBox::warning(this, "Ошибка", "Не удалось удалить контакт.");
+    }
+}
+
+//автоматическое обновление имени контакта
+void MainWindow::onProfileReceived(const QString &uid, const QString &name, const QString &aboutMe)
+{
+    // Обновляем имя в файле контактов
+    if (storageManager->updateContactName(uid, name)) {
+        // Обновляем элемент в списке контактов
+        for (int i = 0; i < ui->contactsList->count(); ++i) {
+            QListWidgetItem *item = ui->contactsList->item(i);
+            if (item->data(Qt::UserRole).toString() == uid) {
+                item->setText(name);
+                break;
+            }
+        }
+    }
+
+    // (Опционально) можно обновить кэш "О себе" или что-то ещё
+    // Аватарка уже сохранена в saveFriendProfileData, путь вычисляется по uid
+}

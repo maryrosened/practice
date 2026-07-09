@@ -160,7 +160,8 @@ void ChatNetworkManager::onNewTcpConnection()
         // Добавляем сокет в наш внутренний сетевой пул
         authenticatedPeers.append(incomingSocket);
 
-        // сигнал MainWindow само выведет эту строчку в лог!
+        sendMyProfileToPeer(incomingSocket);
+
         emit systemLogMessage(QString::fromUtf8("Система"),
                               QString::fromUtf8("Установлен новый надежный TCP-канал связи."));
     }
@@ -226,7 +227,7 @@ void ChatNetworkManager::onTcpReadyRead()
             storageManager->saveFriendProfileData(friendUID, senderName, friendAboutMe);
 
             QString avatarCachePath = "cache_profiles/" + friendUID + ".png";
-            emit profileReceived(senderName, friendAboutMe, avatarCachePath);
+            emit profileReceived(friendUID, senderName, friendAboutMe);
             continue;
         }
 

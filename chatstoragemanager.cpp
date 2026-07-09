@@ -147,6 +147,61 @@ void ChatStorageManager::saveContactToFile(const QString &uid, const QString &na
     }
 }
 
+//метод для обновления контактов в списке друзей
+bool ChatStorageManager::updateContactName(const QString &uid, const QString &newName)
+{
+    QFile file("contacts.txt");
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
+        return false;
+
+    QStringList lines;
+    QTextStream in(&file);
+    bool found = false;
+    while (!in.atEnd()) {
+        QString line = in.readLine();
+        QStringList parts = line.trimmed().split(";");
+        if (parts.size() >= 3 && parts[0] == uid) {
+            lines.append(uid + ";" + newName + ";" + parts[2]);
+            found = true;
+        } else {
+            lines.append(line);
+        }
+    }
+    file.close();
+
+    if (!found) return false;
+
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::Truncate))
+        return false;
+
+    QTextStream out(&file);
+    for (const QString &line : lines) {
+        out << line << "\n";
+    }
+    file.close();
+    return true;
+}
+
+QStringList ChatStorageManager::getFriendDataByUid(const QString &uid, QString &outName)
+{
+    QStringList result;
+    QFile file("friends_profiles.txt");
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) return result;
+
+    QTextStream in(&file);
+    while (!in.atEnd()) {
+        QString line = in.readLine().trimmed();
+        QStringList parts = line.split(";");
+        if (parts.size() >= 3 && parts[0] == uid) {
+            result = parts; // [uid, name, aboutMe]
+            outName = parts[1];
+            break;
+        }
+    }
+    file.close();
+    return result;
+}
+
 // Метод для выгрузки из контактов
 void ChatStorageManager::loadContacts()
 {
@@ -312,6 +367,44 @@ QStringList ChatStorageManager::getFriendDataByName(const QString &searchName, Q
     }
     file.close();
     return result;
+}
+
+//удаление контактов
+bool ChatStorageManager::removeContactFromFile(const QString &uid)
+{
+    QFile file("contacts.txt");
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
+        return false;
+
+    QStringList lines;
+    QTextStream in(&file);
+    bool found = false;
+    while (!in.atEnd()) {
+        QString line = in.readLine();
+        QStringList parts = line.trimmed().split(";");
+        if (parts.size() >= 3 && parts[0] == uid) {
+            found = true;
+            continue;
+        }
+        lines.append(line);
+    }
+    file.close();
+
+    if (!found) return false;
+
+    if (lines.isEmpty()) {
+        return file.remove();
+    }
+
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::Truncate))
+        return false;
+
+    QTextStream out(&file);
+    for (const QString &line : lines) {
+        out << line << "\n";
+    }
+    file.close();
+    return true;
 }
 
 

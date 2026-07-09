@@ -1,11 +1,14 @@
+#pragma once
 #ifndef FRIENDPROFILE_H
 #define FRIENDPROFILE_H
-
-#pragma once
 
 #include <QDialog>
 #include <QPixmap>
 #include <QFile>
+
+#include "mainwindow.h"
+
+class MainWindow; // предварительное объявление, чтобы избежать циклической зависимости
 
 namespace Ui {
 class FriendProfile;
@@ -16,8 +19,10 @@ class FriendProfile : public QDialog
     Q_OBJECT
 
 public:
-    // Конструктор сразу принимает имя, статус и путь к аватару из кэша
-    explicit FriendProfile(const QString &name, const QString &aboutMe, const QString &avatarPath, QWidget *parent = nullptr);
+    // Новый конструктор с UID и указателем на MainWindow
+    explicit FriendProfile(const QString &uid, const QString &name,
+                           const QString &aboutMe, const QString &avatarPath,
+                           MainWindow *mainWindow, QWidget *parent = nullptr);
     ~FriendProfile();
 
 private slots:
@@ -28,6 +33,9 @@ private slots:
 
 private:
     Ui::FriendProfile *ui;
+
+    QString friendUid;      // постоянный идентификатор друга
+    MainWindow *mainWindow; // для вызова удаления
 };
 
 #endif // FRIENDPROFILE_H

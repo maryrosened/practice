@@ -40,8 +40,7 @@ signals:
     void systemLogMessage(const QString &sender, const QString &message);
     void messageReceived(const QString &chatKey, const QString &sender, const QString &message);
     void peerOnlineChanged(const QByteArray &id, const QString &name, const QHostAddress &ip, bool isOnline);
-    void profileReceived(const QString &friendName, const QString &aboutMe, const QString &avatarPath);
-
+    void profileReceived(const QString &uid, const QString &name, const QString &aboutMe);
 private slots:
     // Внутренние сетевые слоты менеджера
     void onNewTcpConnection();

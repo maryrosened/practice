@@ -37,6 +37,13 @@ public:
     //генерация и запись уникального идентификатора для каждого пользователя
     QByteArray getPersistentClientId();
 
+    //обновление имени контакта
+    bool updateContactName(const QString &uid, const QString &newName);
+    QStringList getFriendDataByUid(const QString &uid, QString &outName);
+
+    //удаление контактов
+    bool removeContactFromFile(const QString &uid);
+
 
 signals:
 

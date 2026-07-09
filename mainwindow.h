@@ -27,6 +27,9 @@ public:
     explicit MainWindow(QWidget *parent = nullptr);
     ~MainWindow() override;
 
+    // Публичный метод для удаления контакта по UID (вызывается из FriendProfile)
+    void deleteFriend(const QString &uid);
+
 private slots:
     // === Слоты взаимодействия с графическим интерфейсом UI ===
     void on_sendMessage_clicked();
@@ -37,6 +40,7 @@ private slots:
     void on_addContacts_clicked();
     void on_chatsList_itemClicked(QListWidgetItem *item);
     void on_chat_pushButton_clicked();
+    void onProfileReceived(const QString &uid, const QString &name, const QString &aboutMe);
 private:
     // === Вспомогательные интерфейсные методы ===
     void appendToLog(const QString &sender, const QString &message, const QString &avatarPathOrName);

@@ -1,9 +1,13 @@
 #include "friendprofile.h"
 #include "ui_friendprofile.h"
 
-FriendProfile::FriendProfile(const QString &name, const QString &aboutMe, const QString &avatarPath, QWidget *parent)
+FriendProfile::FriendProfile(const QString &uid, const QString &name,
+                             const QString &aboutMe, const QString &avatarPath,
+                             MainWindow *mainWindow, QWidget *parent)
     : QDialog(parent)
     , ui(new Ui::FriendProfile)
+    , friendUid(uid)                // сохраняем UID
+    , mainWindow(mainWindow)        // сохраняем указатель
 {
     ui->setupUi(this);
     setWindowTitle("Профиль пользователя " + name);
@@ -43,6 +47,9 @@ void FriendProfile::on_close_pushButton_clicked()
 //удаления из друзей
 void FriendProfile::on_deleteContact_pushButton_clicked()
 {
-
+    if (mainWindow) {
+        mainWindow->deleteFriend(friendUid); // вызываем удаление по UID
+    }
+    accept(); // закрываем диалог
 }
 
