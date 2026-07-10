@@ -299,7 +299,7 @@ void ChatNetworkManager::onTcpReadyRead()
         qDebug() << "ПРИЁМ: обработан пакет типа" << chatType << "от" << senderName << "текст:" << messageText;
 
         // ВАЖНО: Выстреливаем сигналом наружу, чтобы MainWindow вывел сообщение на экран!
-        emit messageReceived(finalChatKey, logSender, messageText);
+        emit messageReceived(finalChatKey, logSender, messageText, QString::fromUtf8(msgUniqueId));
         qDebug() << "ПРИЁМ: сигнал messageReceived отправлен, ключ:" << finalChatKey;
         // ====================================================================
     }

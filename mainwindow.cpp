@@ -49,7 +49,7 @@ MainWindow::MainWindow(QWidget *parent)
 
 
     // получаем входящие сообщения из сети
-    connect(networkManager, &ChatNetworkManager::messageReceived, this, [this](const QString &finalChatKey, const QString &logSender, const QString &messageText) {
+    connect(networkManager, &ChatNetworkManager::messageReceived, this, [this](const QString &finalChatKey, const QString &logSender, const QString &messageText, const QString &msgId) {
     bool chatExists = false;
     for (int i = 0; i < ui->chatsList->count(); ++i) {
         if (ui->chatsList->item(i)->data(Qt::UserRole).toString() == finalChatKey) {
@@ -77,7 +77,7 @@ MainWindow::MainWindow(QWidget *parent)
         storageManager->saveChatToFile(finalChatKey);
         }
 
-        storageManager->writeMessageToFile(finalChatKey, logSender, messageText);
+        storageManager->writeMessageToFile(finalChatKey, logSender, messageText, msgId);
 
         if (currentActiveChat.trimmed() == finalChatKey.trimmed()) {
             appendToLog(logSender, messageText, "");
@@ -334,29 +334,55 @@ void MainWindow::on_chatsList_itemClicked(QListWidgetItem *item)
     QString chatId = item->data(Qt::UserRole).toString();
     int type = item->data(Qt::UserRole + 1).toInt();
 
-    if (currentActiveChat == chatId) return; // если уже открыт
+    if (currentActiveChat == chatId) return;
 
     currentActiveChat = chatId;
-    currentChatPeerName = (type == 1) ? "" : chatId; // для групп пусто, для личных — UID
+    currentChatPeerName = (type == 1) ? "" : chatId;
 
     ui->messageList->clear();
 
-    // Загружаем историю
     QFile historyFile("history_" + chatId + ".txt");
     if (!historyFile.exists()) return;
-    if (historyFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
-        QTextStream in(&historyFile);
-        while (!in.atEnd()) {
-            QString line = in.readLine().trimmed();
-            if (line.isEmpty()) continue;
-            int colonIndex = line.indexOf(":");
-            if (colonIndex != -1) {
-                QString sender = line.left(colonIndex);
-                QString text = line.mid(colonIndex + 1);
-                appendToLog(sender, text, "");
-            }
+    if (!historyFile.open(QIODevice::ReadOnly | QIODevice::Text)) return;
+
+    QTextStream in(&historyFile);
+    QList<QPair<QString, QString>> messages; // (timestamp, строка "Отправитель:Текст")
+
+    while (!in.atEnd()) {
+        QString line = in.readLine().trimmed();
+        if (line.isEmpty()) continue;
+
+        // Ищем разделитель ";" между timestamp и остальной частью
+        int semicolon = line.indexOf(';');
+        QString timestamp;
+        QString content;
+        if (semicolon != -1) {
+            timestamp = line.left(semicolon);
+            content = line.mid(semicolon + 1);
+        } else {
+            // Старый формат: нет timestamp — присваиваем "0"
+            timestamp = "0";
+            content = line;
         }
-        historyFile.close();
+        messages.append(qMakePair(timestamp, content));
+    }
+    historyFile.close();
+
+    // Сортировка по timestamp (лексикографически)
+    std::sort(messages.begin(), messages.end(),
+              [](const QPair<QString, QString> &a, const QPair<QString, QString> &b) {
+                  return a.first < b.first;
+              });
+
+    // Вывод в лог
+    for (const auto &pair : messages) {
+        QString line = pair.second;
+        int colonIndex = line.indexOf(":");
+        if (colonIndex != -1) {
+            QString sender = line.left(colonIndex);
+            QString text = line.mid(colonIndex + 1);
+            appendToLog(sender, text, "");
+        }
     }
 }
 

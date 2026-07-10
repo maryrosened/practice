@@ -20,7 +20,7 @@ public:
     QStringList getGroupMembers(const QString &chatName);
 
     // методы для записи данных в txt
-    void writeMessageToFile(const QString &chatKey, const QString &sender, const QString &message);
+    void writeMessageToFile(const QString &chatKey, const QString &sender, const QString &message, const QString &msgId = "");
     void saveChatToFile(const QString &uid);
     void saveContactToFile(const QString &uid, const QString &name, const QString &ip);
     void saveProfileToFile(const QString &nickname, const QString &avatarPath, const QString &aboutMe);

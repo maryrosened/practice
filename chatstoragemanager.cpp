@@ -30,14 +30,20 @@ QByteArray ChatStorageManager::getPersistentClientId()
 
 
 // Метод для записи истории чата
-void ChatStorageManager::writeMessageToFile(const QString &chatKey, const QString &sender, const QString &message)
+void ChatStorageManager::writeMessageToFile(const QString &chatKey, const QString &sender, const QString &message, const QString &msgId)
 {
     QString cleanKey = chatKey.trimmed();
     QFile historyFile("history_" + cleanKey + ".txt");
-
     if (historyFile.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text)) {
         QTextStream out(&historyFile);
-        out << sender.trimmed() << ":" << message << "\n";
+        if (!msgId.isEmpty()) {
+            // msgId имеет формат UID_timestamp, извлекаем timestamp
+            int underscore = msgId.indexOf('_');
+            QString timestamp = (underscore != -1) ? msgId.mid(underscore + 1) : msgId;
+            out << timestamp << ";" << sender.trimmed() << ":" << message << "\n";
+        } else {
+            out << sender.trimmed() << ":" << message << "\n"; // старый формат
+        }
         historyFile.close();
     }
 }
