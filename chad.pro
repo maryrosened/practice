@@ -11,6 +11,7 @@ SOURCES += \
     chatstoragemanager.cpp \
     createchat.cpp \
     friendprofile.cpp \
+    indicatormanager.cpp \
     main.cpp \
     mainwindow.cpp \
     profiledialog.cpp
@@ -20,6 +21,7 @@ HEADERS += \
     chatstoragemanager.h \
     createchat.h \
     friendprofile.h \
+    indicatormanager.h \
     mainwindow.h \
     profiledialog.h \
     protocolutils.h
@@ -34,3 +36,6 @@ FORMS += \
 qnx: target.path = /tmp/$${TARGET}/bin
 else: unix:!android: target.path = /opt/$${TARGET}/bin
 !isEmpty(target.path): INSTALLS += target
+
+RESOURCES += \
+    img.qrc

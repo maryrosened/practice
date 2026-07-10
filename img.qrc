@@ -1,0 +1,7 @@
+<RCC>
+    <qresource prefix="/">
+        <file>led/green.png</file>
+        <file>led/red.png</file>
+		<file>led/black.png</file>
+    </qresource>
+</RCC>

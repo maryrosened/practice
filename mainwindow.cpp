@@ -11,6 +11,11 @@ MainWindow::MainWindow(QWidget *parent)
 
 {
     ui->setupUi(this);
+    //отключение ввода в окно с историей чата
+    ui->messageList->setReadOnly(true);
+    ui->messageList->setFocusPolicy(Qt::NoFocus); // полностью убираем фокус клавиатуры
+    indicatorManager = new IndicatorManager(ui->contactsList, ui->chatsList, this);
+
     setWindowTitle("Мой еле говорящий чадик");
 
     storageManager = new ChatStorageManager(this);
@@ -23,6 +28,7 @@ MainWindow::MainWindow(QWidget *parent)
         Q_UNUSED(ip); // IP не используем, но он может пригодиться позже
         QListWidgetItem *item = new QListWidgetItem(name);
         item->setData(Qt::UserRole, uid); // сохраняем UID
+        item->setData(Qt::UserRole + 1, name);
         ui->contactsList->addItem(item);
     });
 
@@ -72,7 +78,8 @@ MainWindow::MainWindow(QWidget *parent)
         }
         QListWidgetItem *item = new QListWidgetItem(displayName);
         item->setData(Qt::UserRole, finalChatKey);
-        item->setData(Qt::UserRole + 1, type);
+        item->setData(Qt::UserRole + 1, displayName); // чистое имя
+        item->setData(Qt::UserRole + 2, type);
         ui->chatsList->addItem(item);
         storageManager->saveChatToFile(finalChatKey);
         }
@@ -82,6 +89,7 @@ MainWindow::MainWindow(QWidget *parent)
         if (currentActiveChat.trimmed() == finalChatKey.trimmed()) {
             appendToLog(logSender, messageText, "");
         } else {
+            indicatorManager->setChatUnread(finalChatKey, true);
             qDebug() << "UI: Чат свернут. Сообщение ушло в файл истории:" << finalChatKey;
         }
 
@@ -114,6 +122,7 @@ MainWindow::MainWindow(QWidget *parent)
                 }
             }
         }
+        indicatorManager->setContactOnline(QString::fromUtf8(id), isOnline);
     });
 
     // подключаем для профиля
@@ -129,7 +138,8 @@ MainWindow::MainWindow(QWidget *parent)
     if (ui->chatsList->findItems(QString::fromUtf8("Группа"), Qt::MatchExactly).isEmpty()) {
         QListWidgetItem *groupItem = new QListWidgetItem(QString::fromUtf8("Группа"));
         groupItem->setData(Qt::UserRole, "Группа");
-        groupItem->setData(Qt::UserRole + 1, -1); // -1 для общего чата
+        groupItem->setData(Qt::UserRole + 1, "Группа");
+        groupItem->setData(Qt::UserRole + 2, -1); // -1 для общего чата
         ui->chatsList->addItem(groupItem);
     }
 
@@ -152,7 +162,8 @@ MainWindow::MainWindow(QWidget *parent)
 
         QListWidgetItem *item = new QListWidgetItem(displayName);
         item->setData(Qt::UserRole, chatId);
-        item->setData(Qt::UserRole + 1, type);
+        item->setData(Qt::UserRole + 1, displayName); // <-- ДОБАВИТЬ (чистое имя)
+        item->setData(Qt::UserRole + 2, type);
         ui->chatsList->addItem(item);
     });
 
@@ -267,7 +278,8 @@ void MainWindow::on_onlineList_itemClicked(QListWidgetItem *item)
     }
     QListWidgetItem *chatItem = new QListWidgetItem(name);
     chatItem->setData(Qt::UserRole, uidStr);
-    chatItem->setData(Qt::UserRole + 1, 0); // тип 0 — личный
+    chatItem->setData(Qt::UserRole + 1, name);
+    chatItem->setData(Qt::UserRole + 2, 0);
     ui->chatsList->addItem(chatItem);
     storageManager->saveChatToFile(uidStr);
 }
@@ -332,7 +344,8 @@ void MainWindow::on_chatsList_itemClicked(QListWidgetItem *item)
 {
     if (!item) return;
     QString chatId = item->data(Qt::UserRole).toString();
-    int type = item->data(Qt::UserRole + 1).toInt();
+    int type = item->data(Qt::UserRole + 2).toInt();
+    indicatorManager->resetChatUnread(chatId); // сброс индикатора
 
     if (currentActiveChat == chatId) return;
 
@@ -422,7 +435,8 @@ void MainWindow::on_chat_pushButton_clicked()
         // Добавляем в UI
         QListWidgetItem *item = new QListWidgetItem(newChatName);
         item->setData(Qt::UserRole, newChatName);
-        item->setData(Qt::UserRole + 1, 1);
+        item->setData(Qt::UserRole + 1, newChatName);
+        item->setData(Qt::UserRole + 2, 1);
         ui->chatsList->addItem(item);
         storageManager->writeMessageToFile(newChatName, "Система", "Вы создали беседу '" + newChatName + "'");
     }
@@ -448,22 +462,37 @@ void MainWindow::deleteFriend(const QString &uid)
 //автоматическое обновление имени контакта
 void MainWindow::onProfileReceived(const QString &uid, const QString &name, const QString &aboutMe)
 {
-    // Обновляем имя в файле контактов
     if (storageManager->updateContactName(uid, name)) {
         // Обновляем элемент в списке контактов
         for (int i = 0; i < ui->contactsList->count(); ++i) {
             QListWidgetItem *item = ui->contactsList->item(i);
             if (item->data(Qt::UserRole).toString() == uid) {
-                item->setText(name);
+                // Сохраняем чистое имя в UserRole+1
+                item->setData(Qt::UserRole + 1, name);
+
+                // Проверяем, онлайн ли этот контакт
+                bool isOnline = false;
+                for (int j = 0; j < ui->onlineList->count(); ++j) {
+                    if (ui->onlineList->item(j)->data(Qt::UserRole).toByteArray() == uid.toUtf8()) {
+                        isOnline = true;
+                        break;
+                    }
+                }
+
+                // Обновляем отображение через IndicatorManager (он поставит нужный эмодзи)
+                indicatorManager->setContactOnline(uid, isOnline);
                 break;
             }
         }
 
+        // Аналогично для личных чатов, если хотите сохранить индикатор непрочитанных
         for (int i = 0; i < ui->chatsList->count(); ++i) {
             QListWidgetItem *item = ui->chatsList->item(i);
-            int type = item->data(Qt::UserRole + 1).toInt();
+            int type = item->data(Qt::UserRole + 2).toInt();
             if (type == 0 && item->data(Qt::UserRole).toString() == uid) {
-                item->setText(name);
+                item->setData(Qt::UserRole + 1, name);
+                // Сохраняем имя, но не трогаем текст, так как он может содержать эмодзи непрочитанного
+                // Для чатов лучше использовать отдельный метод обновления имени, но для простоты пока оставляем
                 break;
             }
         }

@@ -206,6 +206,24 @@ void ChatNetworkManager::onTcpReadyRead()
             senderSocket->setProperty("peerId", peerId);
             senderSocket->setProperty("peerName", senderName);
             flushOfflineBufferTo(senderSocket, QString::fromUtf8(peerId));
+
+            // === ДОБАВЛЯЕМ ОНЛАЙН-СТАТУС ===
+            if (!onlinePeers.contains(peerId)) {
+                PeerInfo info;
+                info.name = senderName;
+                info.ip = senderSocket->peerAddress();
+                info.port = 0;
+                info.lastSeen = QDateTime::currentDateTime();
+                onlinePeers[peerId] = info;
+                emit peerOnlineChanged(peerId, senderName, info.ip, true);
+            } else {
+                onlinePeers[peerId].lastSeen = QDateTime::currentDateTime();
+                if (onlinePeers[peerId].name != senderName) {
+                    onlinePeers[peerId].name = senderName;
+                    emit peerOnlineChanged(peerId, senderName, onlinePeers[peerId].ip, true);
+                }
+            }
+
             continue;
         }
 
@@ -307,12 +325,20 @@ void ChatNetworkManager::onTcpReadyRead()
 
 void ChatNetworkManager::onTcpDisconnected()
 {
-    // Определяем, какой именно сокет разорвал соединение
     QTcpSocket *senderSocket = qobject_cast<QTcpSocket*>(sender());
     if (!senderSocket) return;
 
-    // Достаем имя друга из кармашка сокета
     QString peerName = senderSocket->property("peerName").toString();
+    QByteArray peerId = senderSocket->property("peerId").toByteArray();
+
+    // === УДАЛЯЕМ ИЗ ОНЛАЙН-СПИСКА ===
+    if (!peerId.isEmpty() && onlinePeers.contains(peerId)) {
+        QString name = onlinePeers[peerId].name;
+        QHostAddress ip = onlinePeers[peerId].ip;
+        onlinePeers.remove(peerId);
+        emit peerOnlineChanged(peerId, name, ip, false);
+    }
+
     if (peerName.isEmpty()) {
         peerName = QString::fromUtf8("Кто-то");
         qDebug() << "СЕТЬ: разрыв с" << peerName
@@ -320,14 +346,10 @@ void ChatNetworkManager::onTcpDisconnected()
                  << senderSocket->errorString();
     }
 
-    // Сообщаем главному окну, что пользователя нужно убрать из чата
     emit systemLogMessage(QString::fromUtf8("Система"),
                           peerName + QString::fromUtf8(" покинул сеть. Канал связи закрыт."));
 
-    // Удаляем сокет из внутреннего пула менеджера
     authenticatedPeers.removeAll(senderSocket);
-
-    // deleteLater(), а не delete: сокет мог сам быть отправителем текущего сигнала
     senderSocket->deleteLater();
 }
 
@@ -402,6 +424,7 @@ void ChatNetworkManager::readRadarSignal()
                 onlinePeers[peerId] = info;
 
                 emit peerOnlineChanged(peerId, peerName, senderIp, true);
+
                 emit systemLogMessage(QString::fromUtf8("Система"),
                                       QString::fromUtf8("Пользователь %1 обнаружен в сети.").arg(peerName));
             }
@@ -436,6 +459,23 @@ void ChatNetworkManager::readRadarSignal()
                     newClientSocket->write(helloPacket.toUtf8());
 
                     sendMyProfileToPeer(newClientSocket);
+
+                    // === ДОБАВЛЯЕМ ОНЛАЙН-СТАТУС ===
+                    if (!onlinePeers.contains(peerId)) {
+                        PeerInfo info;
+                        info.name = peerName;
+                        info.ip = newClientSocket->peerAddress();
+                        info.port = 0;
+                        info.lastSeen = QDateTime::currentDateTime();
+                        onlinePeers[peerId] = info;
+                        emit peerOnlineChanged(peerId, peerName, info.ip, true);
+                    } else {
+                        onlinePeers[peerId].lastSeen = QDateTime::currentDateTime();
+                        if (onlinePeers[peerId].name != peerName) {
+                            onlinePeers[peerId].name = peerName;
+                            emit peerOnlineChanged(peerId, peerName, onlinePeers[peerId].ip, true);
+                        }
+                    }
 
                     qDebug() << "СЕТЬ: TCP-канал открыт с" << peerName << ", проверяем офлайн-буфер";
                     flushOfflineBufferTo(newClientSocket, QString::fromUtf8(peerId));

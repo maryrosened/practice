@@ -14,6 +14,7 @@
 #include "chatnetworkmanager.h"
 #include "friendprofile.h"
 #include "protocolutils.h"
+#include "indicatormanager.h"
 
 QT_BEGIN_NAMESPACE
 namespace Ui { class MainWindow; }
@@ -31,7 +32,7 @@ public:
     void deleteFriend(const QString &uid);
 
 private slots:
-    // === Слоты взаимодействия с графическим интерфейсом UI ===
+    // Слоты взаимодействия с графическим интерфейсом UI
     void on_sendMessage_clicked();
     void on_inputMessage_returnPressed();
     void on_profile_clicked();
@@ -42,17 +43,18 @@ private slots:
     void on_chat_pushButton_clicked();
     void onProfileReceived(const QString &uid, const QString &name, const QString &aboutMe);
 private:
-    // === Вспомогательные интерфейсные методы ===
+    // Вспомогательные интерфейсные методы
     void appendToLog(const QString &sender, const QString &message, const QString &avatarPathOrName);
 
 private:
     Ui::MainWindow *ui;
 
-    // === Указатели на наши независимые менеджеры ===
+    // Указатели на менеджеры
     ChatStorageManager *storageManager;
     ChatNetworkManager *networkManager = nullptr;
+    IndicatorManager *indicatorManager;
 
-    // === Локальные текстовые данные профиля пользователя ===
+    // Локальные текстовые данные профиля пользователя
     QString myNickname = "";
     QString myAboutMe;
     QString currentChatPeerName;
@@ -60,7 +62,7 @@ private:
     QString myAvatarFullPath;
     QString currentActiveChat;
 
-    // === Локальный паспорт приложения ===
+    // Локальный паспорт приложения
     QByteArray localUniqueId;
 };
 #endif // MAINWINDOW_H
