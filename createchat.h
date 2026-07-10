@@ -16,7 +16,7 @@ class CreateChat;
 // Удобная структура, чтобы передавать и имя, и IP пользователя вместе
 struct SelectedUser {
     QString name;
-    QString ip;
+    QString uid;
 };
 
 class CreateChat : public QDialog

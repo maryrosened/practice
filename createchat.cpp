@@ -13,9 +13,10 @@ CreateChat::CreateChat(QWidget *parent)
     storageManager = new ChatStorageManager(this);
 
     // Подключаем сигнал: когда менеджер прочитает контакт с диска — UI добавит его на форму
-    connect(storageManager, &ChatStorageManager::contactLoaded, this, [this](const QString &name, const QString &ip) {
+    connect(storageManager, &ChatStorageManager::contactLoaded, this, [this](const QString &uid, const QString &name, const QString &ip) {
+        Q_UNUSED(ip);
         QListWidgetItem *item = new QListWidgetItem(name);
-        item->setData(Qt::UserRole, ip); // Сохраняем IP скрытно внутри элемента
+        item->setData(Qt::UserRole, uid); // сохраняем UID
         ui->party_listWidget->addItem(item);
     });
 
@@ -34,18 +35,16 @@ QString CreateChat::getChatName() const
     return ui->chatName_lineEdit->text().trimmed();
 }
 
-// Собираем имена и IP всех, по кому кликнули
+// получаем участников по uid
 QList<SelectedUser> CreateChat::getSelectedContacts() const
 {
     QList<SelectedUser> selectedUsers;
-
-    // Берем только те элементы, которые сейчас подсвечены
     QList<QListWidgetItem*> selectedItems = ui->party_listWidget->selectedItems();
 
     for (QListWidgetItem* item : selectedItems) {
         SelectedUser user;
-        user.name = item->text();                      // Имя пользователя из текста строки
-        user.ip = item->data(Qt::UserRole).toString(); // IP-адрес, который мы сохраняли через setData
+        user.name = item->text();
+        user.uid = item->data(Qt::UserRole).toString(); // теперь это UID
         selectedUsers.append(user);
     }
 

@@ -43,20 +43,18 @@ void ChatStorageManager::writeMessageToFile(const QString &chatKey, const QStrin
 }
 
 // Метод для записи списка чатов
-void ChatStorageManager::saveChatToFile(const QString &chatName)
+void ChatStorageManager::saveChatToFile(const QString &uid)
 {
-    if (chatName.isEmpty() || chatName == "Grup" || chatName == "Группа") return;
+    if (uid.isEmpty() || uid == "Grup" || uid == "Группа") return;
 
+    // Проверяем, нет ли уже такого чата
     QFile checkFile("chats.txt");
     if (checkFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
         QTextStream in(&checkFile);
         in.setCodec("UTF-8");
-
         while (!in.atEnd()) {
             QString line = in.readLine().trimmed();
-
-            // ЗАЩИТА: Оборачиваем "Лично;" в QStringLiteral, чтобы не ломалось сравнение UTF-8
-            if (line == chatName || line == (QStringLiteral("Лично;") + chatName)) {
+            if (line == (QStringLiteral("Лично;") + uid)) {
                 checkFile.close();
                 return;
             }
@@ -68,19 +66,17 @@ void ChatStorageManager::saveChatToFile(const QString &chatName)
     if (chatsFile.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text)) {
         QTextStream out(&chatsFile);
         out.setCodec("UTF-8");
-
-        // ЗАЩИТА: Записываем строку с использованием QStringLiteral
-        out << QStringLiteral("Лично;") << chatName.trimmed() << "\n";
+        out << QStringLiteral("Лично;") << uid.trimmed() << "\n";
         chatsFile.close();
     }
 }
 
 // специальный метод для создания беседы
-void ChatStorageManager::saveGroupChatToFile(const QString &chatName, const QStringList &memberNames)
+void ChatStorageManager::saveGroupChatToFile(const QString &chatName, const QStringList &memberUids)
 {
     if (chatName.isEmpty()) return;
 
-    QString membersStr = memberNames.join(",");
+    QString membersStr = memberUids.join(",");
     QString record = QStringLiteral("Беседа;") + chatName.trimmed() + ";" + membersStr;
     // Проверяем, нет ли уже такой беседы
     QFile checkFile("chats.txt");
@@ -109,12 +105,12 @@ void ChatStorageManager::saveGroupChatToFile(const QString &chatName, const QStr
     }
 }
 
-//метод поиска участников по имени беседы
+//метод поиска участников по uid
 QStringList ChatStorageManager::getGroupMembers(const QString &chatName)
 {
-    QStringList members;
+    QStringList uids;
     QFile chatsFile("chats.txt");
-    if (!chatsFile.open(QIODevice::ReadOnly | QIODevice::Text)) return members;
+    if (!chatsFile.open(QIODevice::ReadOnly | QIODevice::Text)) return uids;
 
     QTextStream in(&chatsFile);
 
@@ -125,19 +121,33 @@ QStringList ChatStorageManager::getGroupMembers(const QString &chatName)
         if (line.startsWith("Беседа;")) {
             QStringList parts = line.split(";");
             if (parts.size() >= 3 && parts[1] == chatName) {
-                members = parts[2].split(","); // Разбиваем обратно по запятой
+                uids = parts[2].split(","); // Разбиваем обратно по запятой
                 break;
             }
         }
     }
     chatsFile.close();
-    return members;
+    return uids;
 }
 
 
 // Метод для сохранения контакта в файл
 void ChatStorageManager::saveContactToFile(const QString &uid, const QString &name, const QString &ip)
 {
+    QFile checkFile("contacts.txt");
+    if (checkFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        QTextStream in(&checkFile);
+        in.setCodec("UTF-8");
+        while (!in.atEnd()) {
+            QStringList parts = in.readLine().trimmed().split(";");
+            if (!parts.isEmpty() && parts[0] == uid.trimmed()) {
+                checkFile.close();
+                return; // уже есть такой контакт
+            }
+        }
+        checkFile.close();
+    }
+
     QFile contactsFile("contacts.txt");
     if (contactsFile.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text)) {
         QTextStream out(&contactsFile);
@@ -260,7 +270,6 @@ void ChatStorageManager::loadChats()
         QString line = in.readLine().trimmed();
         if (line.isEmpty() || line == "Grup" || line == "Группа") continue;
 
-        // --- ЗАЩИТА ОТ ДВОЙНОГО UTF-8 (КРАКОЗЯБР) ---
         // Если строка содержит мусор вида ГђВ›ГђВё, переводим её обратно в нормальный текст
         if (line.contains("Гђ") || line.contains("Рђ") || line.contains("СЃ")) {
             QByteArray rawBytes = line.toLatin1(); // Откатываем двойную кодировку
@@ -268,17 +277,22 @@ void ChatStorageManager::loadChats()
         }
         // --------------------------------------------
 
-        if (line.startsWith("Беседа;") || line.startsWith("Лично;")) {
+        if (line.startsWith("Лично;")) {
             QStringList parts = line.split(";");
             if (parts.size() >= 2) {
-                emit chatLoaded(parts[1]);
+                emit chatLoaded(parts[1], 0); // 0 - личный (UID)
+            }
+        } else if (line.startsWith("Беседа;")) {
+            QStringList parts = line.split(";");
+            if (parts.size() >= 2) {
+                emit chatLoaded(parts[1], 1); // 1 - группа (название)
             }
         } else {
-            emit chatLoaded(line);
+            // старый формат (просто имя) — считаем личным по имени, но лучше мигрировать
+            emit chatLoaded(line, 0);
         }
     }
     chatsFile.close();
-    qDebug() << "📂 ФАЙЛ: Список открытых диалогов успешно прочитан менеджером.";
 }
 
 void ChatStorageManager::saveProfileToFile(const QString &nickname, const QString &avatarPath, const QString &aboutMe)

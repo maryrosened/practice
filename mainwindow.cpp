@@ -26,10 +26,10 @@ MainWindow::MainWindow(QWidget *parent)
         ui->contactsList->addItem(item);
     });
 
-    // ШАГ 1. Автоматическая загрузка сохраненных контактов из файла через менеджер
+    // загрузка сохраненных контактов из файла через менеджер
     storageManager->loadContacts();
 
-    // ШАГ 2. Автоматическая загрузка данных профиля из файла через менеджер
+    // загрузка данных профиля из файла через менеджер
     // Передаем переменные по ссылке, менеджер сам заполнит их данными из файла profile.txt
     storageManager->loadProfile(myNickname, myAvatarFullPath, myAvatarFileName, myAboutMe);
 
@@ -39,21 +39,42 @@ MainWindow::MainWindow(QWidget *parent)
                     QString::fromUtf8("Профиль автоматически загружен! Ваш ник: ") + myNickname, "");
     }
 
-    // === ИНИЦИАЛИЗАЦИЯ И СВЯЗЫВАНИЕ СЕТЕВОГО МЕНЕДЖЕРА ===
+    // инициализация сетевого менеджера
     networkManager = new ChatNetworkManager(this);
 
-    // 1. Ловим системные логи и пишем их на экран
+    // получаем системные логи и пишем их на экран (в чат)
     connect(networkManager, &ChatNetworkManager::systemLogMessage, this, [this](const QString &sender, const QString &message) {
         appendToLog(sender, message, "");
     });
 
 
-    // 2. Ловим входящие сообщения из сети
+    // получаем входящие сообщения из сети
     connect(networkManager, &ChatNetworkManager::messageReceived, this, [this](const QString &finalChatKey, const QString &logSender, const QString &messageText) {
-
-        if (ui->chatsList->findItems(finalChatKey, Qt::MatchExactly).isEmpty()) {
-            ui->chatsList->addItem(new QListWidgetItem(finalChatKey));
-            storageManager->saveChatToFile(finalChatKey);
+    bool chatExists = false;
+    for (int i = 0; i < ui->chatsList->count(); ++i) {
+        if (ui->chatsList->item(i)->data(Qt::UserRole).toString() == finalChatKey) {
+            chatExists = true;
+            break;
+        }
+    }
+    if (!chatExists) {
+        QString displayName = finalChatKey;
+        int type = 1; // по умолчанию считаем группой/беседой (finalChatKey — читаемое имя)
+        if (finalChatKey != "Группа") {
+            // finalChatKey похож на UID (личка) только если это не "Группа" и не найден как название беседы
+            QStringList members = storageManager->getGroupMembers(finalChatKey);
+            if (members.isEmpty()) {
+                type = 0; // личный чат — finalChatKey это UID
+                QString name;
+                QStringList data = storageManager->getFriendDataByUid(finalChatKey, name);
+                displayName = name.isEmpty() ? finalChatKey : name;
+            }
+        }
+        QListWidgetItem *item = new QListWidgetItem(displayName);
+        item->setData(Qt::UserRole, finalChatKey);
+        item->setData(Qt::UserRole + 1, type);
+        ui->chatsList->addItem(item);
+        storageManager->saveChatToFile(finalChatKey);
         }
 
         storageManager->writeMessageToFile(finalChatKey, logSender, messageText);
@@ -63,9 +84,10 @@ MainWindow::MainWindow(QWidget *parent)
         } else {
             qDebug() << "UI: Чат свернут. Сообщение ушло в файл истории:" << finalChatKey;
         }
+
     });
 
-    // 3. Ловим изменения в Онлайне
+    // аолучаем изменения в Онлайне
     connect(networkManager, &ChatNetworkManager::peerOnlineChanged, this, [this](const QByteArray &id, const QString &name, const QHostAddress &ip, bool isOnline) {
         Q_UNUSED(ip);
         if (isOnline) {
@@ -94,33 +116,52 @@ MainWindow::MainWindow(QWidget *parent)
         }
     });
 
-    // ==== НОВЫЙ CONNECT ДЛЯ ПРОФИЛЯ ====
+    // подключаем для профиля
     connect(networkManager, &ChatNetworkManager::profileReceived,
             this, &MainWindow::onProfileReceived);
 
-    // ОДНОЙ СТРОЧКОЙ ЗАПУСКАЕМ ВСЮ СЕТЬ
+    // запускаем сеть
     networkManager->startNetwork(myNickname, localUniqueId);
 
 
-    // === АВТОМАТИЧЕСКАЯ ЗАГРУЗКА ЧАТОВ ИЗ ФАЙЛА ПРИ СТАРТЕ ===
+    // автоматическая загрузка истории чата при запуске
     // 1. Общая группа должна быть на экране всегда по умолчанию
     if (ui->chatsList->findItems(QString::fromUtf8("Группа"), Qt::MatchExactly).isEmpty()) {
-        ui->chatsList->addItem(new QListWidgetItem(QString::fromUtf8("Группа")));
+        QListWidgetItem *groupItem = new QListWidgetItem(QString::fromUtf8("Группа"));
+        groupItem->setData(Qt::UserRole, "Группа");
+        groupItem->setData(Qt::UserRole + 1, -1); // -1 для общего чата
+        ui->chatsList->addItem(groupItem);
     }
 
-    // 2. Настраиваем связь: когда менеджер прочитает имя чата с диска -> UI добавит его в список чатов
-    connect(storageManager, &ChatStorageManager::chatLoaded, this, [this](const QString &chatName) {
-        if (ui->chatsList->findItems(chatName, Qt::MatchExactly).isEmpty()) {
-            ui->chatsList->addItem(new QListWidgetItem(chatName));
+    // 2. Настраиваем связь: когда менеджер прочитает чат с диска — UI добавит его в список
+    connect(storageManager, &ChatStorageManager::chatLoaded, this, [this](const QString &chatId, int type) {
+        // Проверяем, нет ли уже такого чата в списке
+        for (int i = 0; i < ui->chatsList->count(); ++i) {
+            if (ui->chatsList->item(i)->data(Qt::UserRole).toString() == chatId)
+                return; // уже есть
         }
+
+        QString displayName;
+        if (type == 0) { // Личный чат — идентификатор это UID собеседника
+            QString name;
+            QStringList data = storageManager->getFriendDataByUid(chatId, name);
+            displayName = name.isEmpty() ? chatId : name;
+        } else { // Групповой чат — идентификатор это название группы
+            displayName = chatId;
+        }
+
+        QListWidgetItem *item = new QListWidgetItem(displayName);
+        item->setData(Qt::UserRole, chatId);
+        item->setData(Qt::UserRole + 1, type);
+        ui->chatsList->addItem(item);
     });
 
-    // 3. Даем команду менеджеру выгрузить чаты! ОДНА СТРОЧКА вместо целого цикла!
+    // 3. Даём команду менеджеру выгрузить чаты
     storageManager->loadChats();
 
     // Устанавливаем фокус по умолчанию на Группу
     currentChatPeerName = "";
-
+    currentActiveChat = "Группа";
 }
 
 //деструктор
@@ -133,36 +174,32 @@ void MainWindow::on_sendMessage_clicked()
 {
     QString message = ui->inputMessage->text().trimmed();
     if (message.isEmpty()) return;
-
     if (ProtocolUtils::containsForbiddenChars(message)) {
         QMessageBox::warning(this, QString::fromUtf8("Внимание"), ProtocolUtils::forbiddenCharsWarning());
         return;
     }
 
-    // Определяем, является ли текущий чат групповой беседой
-    QStringList members = storageManager->getGroupMembers(this->currentActiveChat);
-    bool isGroup = !members.isEmpty(); // если есть участники – это группа
+    // Проверяем, группа ли это
+    QStringList membersUids = storageManager->getGroupMembers(currentActiveChat);
+    bool isGroup = !membersUids.isEmpty();
 
-    // Если чат – "Группа" (общий), то это не группа в смысле "Беседа", а отдельный тип
-    if (this->currentActiveChat == "Группа" || this->currentActiveChat == "Grup") {
-        isGroup = false; // чтобы не слать как беседу
-        members.clear();
+    if (currentActiveChat == "Группа" || currentActiveChat == "Grup") {
+        isGroup = false;
+        membersUids.clear();
     }
 
-    // Отправляем в сеть с явными параметрами
-    networkManager->sendMessage(this->currentActiveChat, message, isGroup, members);
+    // Отправляем в сеть (membersUids — список UID)
+    networkManager->sendMessage(currentActiveChat, message, isGroup, membersUids);
 
-    // Сохраняем чат в файл (если он новый)
+    // Сохраняем чат
     if (isGroup) {
-        storageManager->saveGroupChatToFile(this->currentActiveChat, members);
+        storageManager->saveGroupChatToFile(currentActiveChat, membersUids);
     } else {
-        // Для личных чатов и "Группа" – сохраняем как личный (saveChatToFile пропускает "Группа")
-        storageManager->saveChatToFile(this->currentActiveChat);
+        storageManager->saveChatToFile(currentActiveChat);
     }
 
-    // Пишем в историю и выводим на экран
-    storageManager->writeMessageToFile(this->currentActiveChat, QStringLiteral("Вы"), message);
-    appendToLog(QStringLiteral("Вы"), message, "");
+    storageManager->writeMessageToFile(currentActiveChat, "Вы", message);
+    appendToLog("Вы", message, "");
     ui->inputMessage->clear();
 }
 
@@ -219,15 +256,20 @@ void MainWindow::on_profile_clicked()
 void MainWindow::on_onlineList_itemClicked(QListWidgetItem *item)
 {
     if (!item) return;
+    QByteArray uid = item->data(Qt::UserRole).toByteArray();
+    QString uidStr = QString::fromUtf8(uid);
+    QString name = item->text();
 
-    // достаем ID из элемента и создаем чат
-    QByteArray peerId = item->data(Qt::UserRole).toByteArray();
-    QString peerName = item->text();
-
-    if (ui->chatsList->findItems(peerName, Qt::MatchExactly).isEmpty()) {
-        ui->chatsList->addItem(new QListWidgetItem(peerName));
-        storageManager->saveChatToFile(peerName);
+    // Проверяем, есть ли уже чат с этим UID
+    for (int i = 0; i < ui->chatsList->count(); ++i) {
+        if (ui->chatsList->item(i)->data(Qt::UserRole).toString() == uidStr)
+            return;
     }
+    QListWidgetItem *chatItem = new QListWidgetItem(name);
+    chatItem->setData(Qt::UserRole, uidStr);
+    chatItem->setData(Qt::UserRole + 1, 0); // тип 0 — личный
+    ui->chatsList->addItem(chatItem);
+    storageManager->saveChatToFile(uidStr);
 }
 
 
@@ -258,7 +300,7 @@ void MainWindow::on_contactsList_itemClicked(QListWidgetItem *item)
     dialog->show();
 
     // Запрос свежих данных в фоне
-    networkManager->requestProfileFromPeer(name);
+    networkManager->requestProfileFromPeer(uid);
 }
 
 
@@ -289,95 +331,74 @@ void MainWindow::on_addContacts_clicked()
 void MainWindow::on_chatsList_itemClicked(QListWidgetItem *item)
 {
     if (!item) return;
-    QString chatName = item->text();
+    QString chatId = item->data(Qt::UserRole).toString();
+    int type = item->data(Qt::UserRole + 1).toInt();
 
-    // Защита от повторного клика по тому же чату
-    if (currentActiveChat == chatName) return;
+    if (currentActiveChat == chatId) return; // если уже открыт
 
-    // Просто переключаем глобальные переменные фокуса
-    currentActiveChat = chatName;
-    currentChatPeerName = (chatName == "Grup" || chatName == QString::fromUtf8("Группа")) ? "" : chatName;
+    currentActiveChat = chatId;
+    currentChatPeerName = (type == 1) ? "" : chatId; // для групп пусто, для личных — UID
 
-    qDebug() << "========================================";
-    qDebug() << "🔄 КЛИК ПО ЧАТУ. Фокус переключен на:" << currentActiveChat;
-
-    // Очищаем экран — подготовка к выводу новой истории
     ui->messageList->clear();
 
-    // ФАЙЛОВАЯ ВЫГРУЗКА ИСТОРИИ
-    // Формируем имя файла, например: history_Группа.txt
-    QFile historyFile("history_" + chatName + ".txt");
-
-    // Проверяем, существует ли файл истории. Если нет — просто открываем пустой экран
-    if (!historyFile.exists()) {
-        qDebug() << "📂 Файл истории" << historyFile.fileName() << "еще не создан. Открываем пустой диалог.";
-        qDebug() << "========================================";
-        return;
-    }
-
-    // Открываем файл строго в режиме только для чтения (ReadOnly) и как текстовый (Text)
+    // Загружаем историю
+    QFile historyFile("history_" + chatId + ".txt");
+    if (!historyFile.exists()) return;
     if (historyFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
         QTextStream in(&historyFile);
-        int loadedLinesCount = 0;
-
-        // Построчно читаем файл до самого конца
         while (!in.atEnd()) {
             QString line = in.readLine().trimmed();
-            if (line.isEmpty()) continue; // Пропускаем пустые строки, если они есть
-
-            // Наш формат записи в файле: Отправитель:Текст_сообщения
-            // Ищем индекс первого двоеточия, чтобы аккуратно разделить автора и сообщение
+            if (line.isEmpty()) continue;
             int colonIndex = line.indexOf(":");
             if (colonIndex != -1) {
-                QString fileSender  = line.left(colonIndex);
-                QString messageText = line.mid(colonIndex + 1);
-
-                // Выводим сообщение на экран!
-                // Пока передаем пустую строку вместо аватарки для надежности парсинга txt
-                appendToLog(fileSender, messageText, "");
-                loadedLinesCount++;
+                QString sender = line.left(colonIndex);
+                QString text = line.mid(colonIndex + 1);
+                appendToLog(sender, text, "");
             }
         }
         historyFile.close();
-        qDebug() << "📂 Успешно загружено" << loadedLinesCount << "строк истории из файла" << historyFile.fileName();
-    } else {
-        qDebug() << "❌ ОШИБКА ФАЙЛА: Не удалось открыть файл истории для чтения:" << historyFile.errorString();
     }
-    qDebug() << "========================================";
 }
 
 
 void MainWindow::on_chat_pushButton_clicked()
 {
+    // 1. Собираем контакты с UID
+    QList<SelectedUser> contacts;
+    for (int i = 0; i < ui->contactsList->count(); ++i) {
+        QListWidgetItem *item = ui->contactsList->item(i);
+        SelectedUser user;
+        user.name = item->text();
+        user.uid = item->data(Qt::UserRole).toString();
+        if (!user.uid.isEmpty()) {
+            contacts.append(user);
+        }
+    }
+
     CreateChat dialog(this);
+    // (опционально) можно передать контакты через setContacts, но пока не обязательно
 
     if (dialog.exec() == QDialog::Accepted) {
         QString newChatName = dialog.getChatName();
         QList<SelectedUser> participants = dialog.getSelectedContacts();
 
-        // Формируем список только имён для сохранения в структуру
-        QStringList memberNames;
+        QStringList memberUids;
         for (const SelectedUser &user : participants) {
-            memberNames.append(user.name);
+            memberUids.append(user.uid);
         }
 
-        // Обязательно добавляем СЕБЯ в список участников этой беседы
-        if (!myNickname.isEmpty() && !memberNames.contains(myNickname)) {
-            memberNames.append(myNickname);
+        QString myUid = QString::fromUtf8(localUniqueId);
+        if (!memberUids.contains(myUid)) {
+            memberUids.append(myUid);
         }
 
-        // 1. Сохраняем структуру беседы в chats.txt
-        storageManager->saveGroupChatToFile(newChatName, memberNames);
-
-        // 2. Искусственно вызываем добавление имени беседы в ваш UI (в список чатов tabs widget)
-        // Обычно у вас там стоит ui->chatsListWidget->addItem(newChatName);
-        // Вызовите ваш стандартный метод добавления чата на форму:
-        ui->chatsList->addItem(newChatName);
-
-        // 3. Создаем стартовую запись в истории этой беседы
+        storageManager->saveGroupChatToFile(newChatName, memberUids);
+        // Добавляем в UI
+        QListWidgetItem *item = new QListWidgetItem(newChatName);
+        item->setData(Qt::UserRole, newChatName);
+        item->setData(Qt::UserRole + 1, 1);
+        ui->chatsList->addItem(item);
         storageManager->writeMessageToFile(newChatName, "Система", "Вы создали беседу '" + newChatName + "'");
-
-        qDebug() << "✅ Беседа успешно создана локально и добавлена в UI:" << newChatName;
     }
 }
 
@@ -411,8 +432,14 @@ void MainWindow::onProfileReceived(const QString &uid, const QString &name, cons
                 break;
             }
         }
-    }
 
-    // (Опционально) можно обновить кэш "О себе" или что-то ещё
-    // Аватарка уже сохранена в saveFriendProfileData, путь вычисляется по uid
+        for (int i = 0; i < ui->chatsList->count(); ++i) {
+            QListWidgetItem *item = ui->chatsList->item(i);
+            int type = item->data(Qt::UserRole + 1).toInt();
+            if (type == 0 && item->data(Qt::UserRole).toString() == uid) {
+                item->setText(name);
+                break;
+            }
+        }
+    }
 }

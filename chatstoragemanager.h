@@ -21,7 +21,7 @@ public:
 
     // методы для записи данных в txt
     void writeMessageToFile(const QString &chatKey, const QString &sender, const QString &message);
-    void saveChatToFile(const QString &chatName);
+    void saveChatToFile(const QString &uid);
     void saveContactToFile(const QString &uid, const QString &name, const QString &ip);
     void saveProfileToFile(const QString &nickname, const QString &avatarPath, const QString &aboutMe);
 
@@ -49,7 +49,7 @@ signals:
 
     // сигнал когда прочитаем файлы
     void contactLoaded(const QString &uid, const QString &name, const QString &ip);
-    void chatLoaded(const QString &chatName);
+    void chatLoaded(const QString &chatId, int type); // type: 0 - личный (UID), 1 - группа (название)
 };
 
 #endif // CHATSTORAGEMANAGER_H

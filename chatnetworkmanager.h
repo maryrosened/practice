@@ -31,7 +31,8 @@ public:
     // и открывается порт. Конструктор этого не делает (см. .cpp).
     void startNetwork(const QString &nickname, const QByteArray &uid);
     void updateNickname(const QString &newNickname);
-    void sendMessage(const QString &chatName, const QString &message, bool isGroup, const QStringList &members);    void sendMyProfileToPeer(QTcpSocket *socket);
+    void sendMessage(const QString &chatId, const QString &message, bool isGroup, const QStringList &memberUids);
+    void sendMyProfileToPeer(QTcpSocket *socket);
     void broadcastMyProfile();
     void requestProfileFromPeer(const QString &peerName);
 
