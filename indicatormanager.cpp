@@ -1,4 +1,5 @@
 #include "indicatormanager.h"
+#include <QRegExp>
 
 IndicatorManager::IndicatorManager(QListWidget *contactsList, QListWidget *chatsList, QObject *parent)
     : QObject(parent)
@@ -7,22 +8,12 @@ IndicatorManager::IndicatorManager(QListWidget *contactsList, QListWidget *chats
 {
 }
 
-// void IndicatorManager::loadIcons()
-// {
-//     // Загрузка из ресурсов
-//     m_onlineIcon = QIcon(":/led/green.png");
-//     m_offlineIcon = QIcon(":/led/red.png"); // если есть
-//     m_unreadIcon = QIcon(":/led/green.png");
-// }
-
-// Удаляет эмодзи-символы из текста (если они есть)
+// Удаляет эмодзи/счётчик, которые сама же IndicatorManager дописывает к тексту
 QString IndicatorManager::cleanText(const QString &text) const
 {
     QString clean = text;
-    clean.remove("🟢");
-    clean.remove("🔴");
-    clean.remove("📨");
-    // можно добавить другие символы, если используете
+    clean.remove(QRegExp("[🟢🔴]"));
+    clean.remove(QRegExp("📨\\s*\\d*"));
     return clean.trimmed();
 }
 
@@ -32,41 +23,53 @@ void IndicatorManager::setContactOnline(const QString &uid, bool online)
     for (int i = 0; i < m_contactsList->count(); ++i) {
         QListWidgetItem *item = m_contactsList->item(i);
         if (item->data(Qt::UserRole).toString() == uid) {
-            // Берём чистое имя из UserRole+1
             QString name = item->data(Qt::UserRole + 1).toString();
-            if (name.isEmpty()) {
-                name = cleanText(item->text());
-            }
-            if (online) {
-                item->setText(name + " 🟢");
-            } else {
-                item->setText(name + " 🔴");  // <-- вместо удаления иконки ставим красный
-            }
-            // Обновляем сохранённое чистое имя
+            if (name.isEmpty()) name = cleanText(item->text());
+
+            item->setText(name + (online ? " 🟢" : " 🔴"));
             item->setData(Qt::UserRole + 1, name);
             break;
         }
     }
 }
 
-void IndicatorManager::setChatUnread(const QString &chatId, bool unread)
+void IndicatorManager::renameContact(const QString &uid, const QString &newName)
+{
+    if (!m_contactsList) return;
+    for (int i = 0; i < m_contactsList->count(); ++i) {
+        QListWidgetItem *item = m_contactsList->item(i);
+        if (item->data(Qt::UserRole).toString() == uid) {
+            // Сохраняем текущий статус (🟢/🔴), просто меняем имя перед ним
+            bool wasOnline = item->text().contains("🟢");
+            item->setData(Qt::UserRole + 1, newName);
+            item->setText(newName + (wasOnline ? " 🟢" : " 🔴"));
+            break;
+        }
+    }
+}
+
+void IndicatorManager::renderChatItem(QListWidgetItem *item, const QString &chatId, const QString &name)
+{
+    int unread = m_unreadCounts.value(chatId, 0);
+    if (unread > 0) {
+        item->setText(QString("%1 📨 %2").arg(name).arg(unread));
+    } else {
+        item->setText(name);
+    }
+    item->setData(Qt::UserRole + 1, name);
+}
+
+void IndicatorManager::incrementChatUnread(const QString &chatId)
 {
     if (!m_chatsList) return;
+    m_unreadCounts[chatId] = m_unreadCounts.value(chatId, 0) + 1;
+
     for (int i = 0; i < m_chatsList->count(); ++i) {
         QListWidgetItem *item = m_chatsList->item(i);
         if (item->data(Qt::UserRole).toString() == chatId) {
             QString name = item->data(Qt::UserRole + 1).toString();
-            if (name.isEmpty()) {
-                name = cleanText(item->text());
-            }
-            if (unread) {
-                item->setText(name + " 📨");
-                m_unreadChats.insert(chatId);
-            } else {
-                item->setText(name);
-                m_unreadChats.remove(chatId);
-            }
-            item->setData(Qt::UserRole + 1, name);
+            if (name.isEmpty()) name = cleanText(item->text());
+            renderChatItem(item, chatId, name);
             break;
         }
     }
@@ -74,5 +77,28 @@ void IndicatorManager::setChatUnread(const QString &chatId, bool unread)
 
 void IndicatorManager::resetChatUnread(const QString &chatId)
 {
-    setChatUnread(chatId, false);
+    m_unreadCounts.remove(chatId);
+    if (!m_chatsList) return;
+
+    for (int i = 0; i < m_chatsList->count(); ++i) {
+        QListWidgetItem *item = m_chatsList->item(i);
+        if (item->data(Qt::UserRole).toString() == chatId) {
+            QString name = item->data(Qt::UserRole + 1).toString();
+            if (name.isEmpty()) name = cleanText(item->text());
+            renderChatItem(item, chatId, name);
+            break;
+        }
+    }
+}
+
+void IndicatorManager::renameChat(const QString &chatId, const QString &newName)
+{
+    if (!m_chatsList) return;
+    for (int i = 0; i < m_chatsList->count(); ++i) {
+        QListWidgetItem *item = m_chatsList->item(i);
+        if (item->data(Qt::UserRole).toString() == chatId) {
+            renderChatItem(item, chatId, newName); // сразу отрисует с актуальным именем и счётчиком
+            break;
+        }
+    }
 }

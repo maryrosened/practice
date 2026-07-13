@@ -173,9 +173,6 @@ void ChatNetworkManager::onTcpReadyRead()
     QTcpSocket *senderSocket = qobject_cast<QTcpSocket*>(sender());
     if (!senderSocket) return;
 
-    // emit systemLogMessage(QString::fromUtf8("DEBUG"),
-    //                       QString("readyRead сработал, байт: %1").arg(senderSocket->bytesAvailable()));
-
     qDebug() << "ПРИЁМ: сработал onTcpReadyRead, доступно байт:" << senderSocket->bytesAvailable();
 
     while (senderSocket->canReadLine()) {

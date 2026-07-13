@@ -89,7 +89,7 @@ MainWindow::MainWindow(QWidget *parent)
         if (currentActiveChat.trimmed() == finalChatKey.trimmed()) {
             appendToLog(logSender, messageText, "");
         } else {
-            indicatorManager->setChatUnread(finalChatKey, true);
+            indicatorManager->incrementChatUnread(finalChatKey);
             qDebug() << "UI: Чат свернут. Сообщение ушло в файл истории:" << finalChatKey;
         }
 
@@ -463,36 +463,19 @@ void MainWindow::deleteFriend(const QString &uid)
 void MainWindow::onProfileReceived(const QString &uid, const QString &name, const QString &aboutMe)
 {
     if (storageManager->updateContactName(uid, name)) {
-        // Обновляем элемент в списке контактов
-        for (int i = 0; i < ui->contactsList->count(); ++i) {
-            QListWidgetItem *item = ui->contactsList->item(i);
-            if (item->data(Qt::UserRole).toString() == uid) {
-                // Сохраняем чистое имя в UserRole+1
-                item->setData(Qt::UserRole + 1, name);
+        // Контакт: сразу перерисуется с новым именем (индикатор online/offline сохранится)
+        indicatorManager->renameContact(uid, name);
 
-                // Проверяем, онлайн ли этот контакт
-                bool isOnline = false;
-                for (int j = 0; j < ui->onlineList->count(); ++j) {
-                    if (ui->onlineList->item(j)->data(Qt::UserRole).toByteArray() == uid.toUtf8()) {
-                        isOnline = true;
-                        break;
-                    }
-                }
-
-                // Обновляем отображение через IndicatorManager (он поставит нужный эмодзи)
-                indicatorManager->setContactOnline(uid, isOnline);
-                break;
-            }
-        }
-
-        // Аналогично для личных чатов, если хотите сохранить индикатор непрочитанных
+        // Личный чат с этим же UID (если он есть в списке чатов): тоже сразу
+        // перерисуется с новым именем, счётчик непрочитанных при этом сохранится —
+        // раньше здесь только обновлялись закэшированные данные, а видимый текст
+        // не трогали "чтобы не затереть эмодзи", из-за чего имя обновлялось
+        // только при следующем клике по чату.
         for (int i = 0; i < ui->chatsList->count(); ++i) {
             QListWidgetItem *item = ui->chatsList->item(i);
             int type = item->data(Qt::UserRole + 2).toInt();
             if (type == 0 && item->data(Qt::UserRole).toString() == uid) {
-                item->setData(Qt::UserRole + 1, name);
-                // Сохраняем имя, но не трогаем текст, так как он может содержать эмодзи непрочитанного
-                // Для чатов лучше использовать отдельный метод обновления имени, но для простоты пока оставляем
+                indicatorManager->renameChat(uid, name);
                 break;
             }
         }
