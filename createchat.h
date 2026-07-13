@@ -6,7 +6,6 @@
 #include <QStringList>
 #include <QMessageBox>
 
-#include "chatstoragemanager.h"
 #include "protocolutils.h"
 
 namespace Ui {
@@ -32,6 +31,10 @@ public:
     // Возвращает список структур (Имя + IP) выбранных людей
     QList<SelectedUser> getSelectedContacts() const;
 
+    // Заполняет список участников напрямую (без обращения к БД —
+    // см. комментарий в .cpp, почему)
+    void setContacts(const QList<SelectedUser> &contacts);
+
 private slots:
     void on_createChat_pushButton_clicked();
 
@@ -39,8 +42,6 @@ private slots:
 
 private:
     Ui::CreateChat *ui;
-
-    ChatStorageManager *storageManager;
 };
 
 #endif // CREATECHAT_H

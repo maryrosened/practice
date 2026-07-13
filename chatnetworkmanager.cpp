@@ -600,3 +600,8 @@ void ChatNetworkManager::requestProfileFromPeer(const QString &peerUid)
         }
     }
 }
+
+void ChatNetworkManager::setStorageManager(ChatStorageManager *manager)
+{
+    storageManager = manager;
+}

@@ -9,19 +9,21 @@ CreateChat::CreateChat(QWidget *parent)
 
     // НАСТРОЙКА: Включаем режим множественного выбора кликом
     ui->party_listWidget->setSelectionMode(QAbstractItemView::MultiSelection);
+}
 
-    storageManager = new ChatStorageManager(this);
-
-    // Подключаем сигнал: когда менеджер прочитает контакт с диска — UI добавит его на форму
-    connect(storageManager, &ChatStorageManager::contactLoaded, this, [this](const QString &uid, const QString &name, const QString &ip) {
-        Q_UNUSED(ip);
-        QListWidgetItem *item = new QListWidgetItem(name);
-        item->setData(Qt::UserRole, uid); // сохраняем UID
+// Заполняет список участников напрямую из уже загруженных контактов MainWindow —
+// без обращения к БД. Раньше CreateChat создавал СВОЙ ChatStorageManager
+// (а тот — свой QSqlDatabase-коннект), что подменяло дефолтное SQL-соединение
+// всего приложения и после закрытия диалога оставляло его закрытым — из-за
+// этого сообщения переставали сохраняться в БД до перезапуска приложения.
+void CreateChat::setContacts(const QList<SelectedUser> &contacts)
+{
+    ui->party_listWidget->clear();
+    for (const SelectedUser &user : contacts) {
+        QListWidgetItem *item = new QListWidgetItem(user.name);
+        item->setData(Qt::UserRole, user.uid);
         ui->party_listWidget->addItem(item);
-    });
-
-    // ШАГ 1. Автоматическая загрузка сохраненных контактов из файла через менеджер
-    storageManager->loadContacts();
+    }
 }
 
 CreateChat::~CreateChat()

@@ -52,7 +52,7 @@ void IndicatorManager::renderChatItem(QListWidgetItem *item, const QString &chat
 {
     int unread = m_unreadCounts.value(chatId, 0);
     if (unread > 0) {
-        item->setText(QString("%1 📨 %2").arg(name).arg(unread));
+        item->setText(QString("%1 📨 +%2").arg(name).arg(unread));
     } else {
         item->setText(name);
     }

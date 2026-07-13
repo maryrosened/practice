@@ -1,0 +1,288 @@
+#include "databasemanager.h"
+
+DatabaseManager::DatabaseManager(QObject *parent)
+    : QObject(parent)
+{
+    // Инициализируем драйвер SQLite
+    db = QSqlDatabase::addDatabase("QSQLITE");
+    db.setDatabaseName("chat.db");
+}
+
+DatabaseManager::~DatabaseManager()
+{
+    if (db.isOpen())
+        db.close();
+}
+
+bool DatabaseManager::initDatabase()
+{
+    if (!db.open()) {
+        qDebug() << "Ошибка открытия БД:" << db.lastError().text();
+        return false;
+    }
+
+    if (!createTables()) {
+        qDebug() << "Ошибка создания таблиц";
+        return false;
+    }
+
+    return true;
+}
+
+bool DatabaseManager::createTables()
+{
+    QSqlQuery query(db);
+    bool ok = true;
+
+    // Таблица контактов
+    ok &= query.exec(
+        "CREATE TABLE IF NOT EXISTS contacts ("
+        "uid TEXT PRIMARY KEY,"
+        "name TEXT NOT NULL,"
+        "ip TEXT)"
+        );
+
+    // Таблица чатов
+    ok &= query.exec(
+        "CREATE TABLE IF NOT EXISTS chats ("
+        "id TEXT PRIMARY KEY,"
+        "type INTEGER NOT NULL,"
+        "display_name TEXT)"
+        );
+
+    // Таблица групповых чатов (для хранения участников)
+    ok &= query.exec(
+        "CREATE TABLE IF NOT EXISTS group_members ("
+        "chat_id TEXT NOT NULL,"
+        "member_uid TEXT NOT NULL,"
+        "PRIMARY KEY (chat_id, member_uid),"
+        "FOREIGN KEY(chat_id) REFERENCES chats(id))"
+        );
+
+    // Таблица сообщений
+    ok &= query.exec(
+        "CREATE TABLE IF NOT EXISTS messages ("
+        "id INTEGER PRIMARY KEY AUTOINCREMENT,"
+        "chat_id TEXT NOT NULL,"
+        "sender TEXT NOT NULL,"
+        "text TEXT NOT NULL,"
+        "timestamp TEXT NOT NULL,"
+        "msgId TEXT,"
+        "FOREIGN KEY(chat_id) REFERENCES chats(id))"
+        );
+
+    // Таблица профилей друзей
+    ok &= query.exec(
+        "CREATE TABLE IF NOT EXISTS friend_profiles ("
+        "uid TEXT PRIMARY KEY,"
+        "name TEXT NOT NULL,"
+        "about_me TEXT)"
+        );
+
+    // Индексы для ускорения
+    ok &= query.exec("CREATE INDEX IF NOT EXISTS idx_messages_chat_id ON messages(chat_id)");
+    ok &= query.exec("CREATE INDEX IF NOT EXISTS idx_messages_timestamp ON messages(timestamp)");
+
+    return ok;
+}
+
+// --- Реализация методов (часть) ---
+// Контакты
+bool DatabaseManager::insertContact(const QString &uid, const QString &name, const QString &ip)
+{
+    QSqlQuery query;
+    query.prepare("INSERT OR REPLACE INTO contacts (uid, name, ip) VALUES (:uid, :name, :ip)");
+    query.bindValue(":uid", uid);
+    query.bindValue(":name", name);
+    query.bindValue(":ip", ip);
+    return query.exec();
+}
+
+bool DatabaseManager::updateContactName(const QString &uid, const QString &newName)
+{
+    QSqlQuery query;
+    query.prepare("UPDATE contacts SET name = :name WHERE uid = :uid");
+    query.bindValue(":name", newName);
+    query.bindValue(":uid", uid);
+    return query.exec();
+}
+
+bool DatabaseManager::removeContact(const QString &uid)
+{
+    QSqlQuery query;
+    query.prepare("DELETE FROM contacts WHERE uid = :uid");
+    query.bindValue(":uid", uid);
+    return query.exec();
+}
+
+QList<QStringList> DatabaseManager::loadAllContacts()
+{
+    QList<QStringList> result;
+    QSqlQuery query("SELECT uid, name, ip FROM contacts");
+    while (query.next()) {
+        QStringList row;
+        row << query.value(0).toString() << query.value(1).toString() << query.value(2).toString();
+        result.append(row);
+    }
+    return result;
+}
+
+// Чаты
+bool DatabaseManager::insertChat(const QString &chatId, int type, const QString &displayName)
+{
+    QSqlQuery query;
+    query.prepare("INSERT OR REPLACE INTO chats (id, type, display_name) VALUES (:id, :type, :display_name)");
+    query.bindValue(":id", chatId);
+    query.bindValue(":type", type);
+    query.bindValue(":display_name", displayName);
+    return query.exec();
+}
+
+bool DatabaseManager::removeChat(const QString &chatId)
+{
+    QSqlQuery query;
+    query.prepare("DELETE FROM chats WHERE id = :id");
+    query.bindValue(":id", chatId);
+    bool ok = query.exec();
+    // Удаляем также связанные сообщения и участников группы (ON DELETE CASCADE не работает без поддержки)
+    if (ok) {
+        QSqlQuery q2;
+        q2.prepare("DELETE FROM messages WHERE chat_id = :id");
+        q2.bindValue(":id", chatId);
+        q2.exec();
+        q2.prepare("DELETE FROM group_members WHERE chat_id = :id");
+        q2.bindValue(":id", chatId);
+        q2.exec();
+    }
+    return ok;
+}
+
+QList<QPair<QString, int>> DatabaseManager::loadAllChats()
+{
+    QList<QPair<QString, int>> result;
+    QSqlQuery query("SELECT id, type FROM chats");
+    while (query.next()) {
+        result.append(qMakePair(query.value(0).toString(), query.value(1).toInt()));
+    }
+    return result;
+}
+
+QString DatabaseManager::getChatDisplayName(const QString &chatId)
+{
+    QSqlQuery query;
+    query.prepare("SELECT display_name FROM chats WHERE id = :id");
+    query.bindValue(":id", chatId);
+    if (query.exec() && query.next()) {
+        return query.value(0).toString();
+    }
+    return QString();
+}
+
+// Групповые чаты
+bool DatabaseManager::saveGroupChat(const QString &chatName, const QStringList &memberUids)
+{
+    // Сохраняем сам чат (тип = 1)
+    if (!insertChat(chatName, 1, chatName))
+        return false;
+
+    // Удаляем старых участников
+    QSqlQuery query;
+    query.prepare("DELETE FROM group_members WHERE chat_id = :chat_id");
+    query.bindValue(":chat_id", chatName);
+    query.exec();
+
+    // Вставляем новых
+    for (const QString &uid : memberUids) {
+        query.prepare("INSERT INTO group_members (chat_id, member_uid) VALUES (:chat_id, :uid)");
+        query.bindValue(":chat_id", chatName);
+        query.bindValue(":uid", uid);
+        if (!query.exec()) {
+            qDebug() << "Ошибка вставки участника группы:" << query.lastError().text();
+        }
+    }
+    return true;
+}
+
+QStringList DatabaseManager::getGroupMembers(const QString &chatName)
+{
+    QStringList uids;
+    QSqlQuery query;
+    query.prepare("SELECT member_uid FROM group_members WHERE chat_id = :chat_id");
+    query.bindValue(":chat_id", chatName);
+    if (query.exec()) {
+        while (query.next()) {
+            uids.append(query.value(0).toString());
+        }
+    }
+    return uids;
+}
+
+//удаление чатов
+bool DatabaseManager::removeGroupChat(const QString &chatName)
+{
+    // Удаляем чат и всех его участников
+    return removeChat(chatName);
+}
+
+// Сообщения
+bool DatabaseManager::insertMessage(const QString &chatId, const QString &sender, const QString &text, const QString &timestamp, const QString &msgId)
+{
+    QSqlQuery query;
+    query.prepare("INSERT INTO messages (chat_id, sender, text, timestamp, msgId) "
+                  "VALUES (:chat_id, :sender, :text, :timestamp, :msgId)");
+    query.bindValue(":chat_id", chatId);
+    query.bindValue(":sender", sender);
+    query.bindValue(":text", text);
+    query.bindValue(":timestamp", timestamp);
+    query.bindValue(":msgId", msgId.isEmpty() ? QString() : msgId);
+    return query.exec();
+}
+
+QList<QPair<QString, QString>> DatabaseManager::loadMessages(const QString &chatId)
+{
+    QList<QPair<QString, QString>> messages;
+    QSqlQuery query;
+    query.prepare("SELECT timestamp, sender || ':' || text FROM messages WHERE chat_id = :chat_id ORDER BY timestamp ASC");
+    query.bindValue(":chat_id", chatId);
+    if (query.exec()) {
+        while (query.next()) {
+            messages.append(qMakePair(query.value(0).toString(), query.value(1).toString()));
+        }
+    }
+    return messages;
+}
+
+// Профили друзей
+bool DatabaseManager::saveFriendProfile(const QString &uid, const QString &name, const QString &aboutMe)
+{
+    QSqlQuery query;
+    query.prepare("INSERT OR REPLACE INTO friend_profiles (uid, name, about_me) VALUES (:uid, :name, :about_me)");
+    query.bindValue(":uid", uid);
+    query.bindValue(":name", name);
+    query.bindValue(":about_me", aboutMe);
+    return query.exec();
+}
+
+QStringList DatabaseManager::getFriendDataByUid(const QString &uid, QString &outName)
+{
+    QSqlQuery query;
+    query.prepare("SELECT uid, name, about_me FROM friend_profiles WHERE uid = :uid");
+    query.bindValue(":uid", uid);
+    if (query.exec() && query.next()) {
+        outName = query.value(1).toString();
+        return QStringList() << query.value(0).toString() << query.value(1).toString() << query.value(2).toString();
+    }
+    return QStringList();
+}
+
+QStringList DatabaseManager::getFriendDataByName(const QString &searchName, QString &outUid)
+{
+    QSqlQuery query;
+    query.prepare("SELECT uid, name, about_me FROM friend_profiles WHERE name = :name");
+    query.bindValue(":name", searchName);
+    if (query.exec() && query.next()) {
+        outUid = query.value(0).toString();
+        return QStringList() << query.value(0).toString() << query.value(1).toString() << query.value(2).toString();
+    }
+    return QStringList();
+}

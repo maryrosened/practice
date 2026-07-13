@@ -47,6 +47,7 @@ MainWindow::MainWindow(QWidget *parent)
 
     // инициализация сетевого менеджера
     networkManager = new ChatNetworkManager(this);
+    networkManager->setStorageManager(storageManager);
 
     // получаем системные логи и пишем их на экран (в чат)
     connect(networkManager, &ChatNetworkManager::systemLogMessage, this, [this](const QString &sender, const QString &message) {
@@ -334,6 +335,12 @@ void MainWindow::on_addContacts_clicked()
     newContactItem->setData(Qt::UserRole, uid);
     ui->contactsList->addItem(newContactItem);
 
+    // Добавить в контакты можно только того, кто прямо сейчас в списке "Онлайн" —
+    // значит, в момент добавления он точно на связи. Раньше это нигде явно не
+    // проставлялось, и первая же перерисовка (например, когда придёт профиль)
+    // считала его оффлайн по умолчанию — отсюда красный кружок сразу после добавления.
+    indicatorManager->setContactOnline(QString::fromUtf8(uid), true);
+
     storageManager->saveContactToFile(QString::fromUtf8(uid), name, "");
     //запрашиваем профиль у добавленного друга
     networkManager->requestProfileFromPeer(name);
@@ -345,7 +352,9 @@ void MainWindow::on_chatsList_itemClicked(QListWidgetItem *item)
     if (!item) return;
     QString chatId = item->data(Qt::UserRole).toString();
     int type = item->data(Qt::UserRole + 2).toInt();
-    indicatorManager->resetChatUnread(chatId); // сброс индикатора
+
+    // Сброс индикатора непрочитанных
+    indicatorManager->resetChatUnread(chatId);
 
     if (currentActiveChat == chatId) return;
 
@@ -354,42 +363,10 @@ void MainWindow::on_chatsList_itemClicked(QListWidgetItem *item)
 
     ui->messageList->clear();
 
-    QFile historyFile("history_" + chatId + ".txt");
-    if (!historyFile.exists()) return;
-    if (!historyFile.open(QIODevice::ReadOnly | QIODevice::Text)) return;
-
-    QTextStream in(&historyFile);
-    QList<QPair<QString, QString>> messages; // (timestamp, строка "Отправитель:Текст")
-
-    while (!in.atEnd()) {
-        QString line = in.readLine().trimmed();
-        if (line.isEmpty()) continue;
-
-        // Ищем разделитель ";" между timestamp и остальной частью
-        int semicolon = line.indexOf(';');
-        QString timestamp;
-        QString content;
-        if (semicolon != -1) {
-            timestamp = line.left(semicolon);
-            content = line.mid(semicolon + 1);
-        } else {
-            // Старый формат: нет timestamp — присваиваем "0"
-            timestamp = "0";
-            content = line;
-        }
-        messages.append(qMakePair(timestamp, content));
-    }
-    historyFile.close();
-
-    // Сортировка по timestamp (лексикографически)
-    std::sort(messages.begin(), messages.end(),
-              [](const QPair<QString, QString> &a, const QPair<QString, QString> &b) {
-                  return a.first < b.first;
-              });
-
-    // Вывод в лог
+    // Загрузка истории из БД
+    QList<QPair<QString, QString>> messages = storageManager->loadHistory(chatId);
     for (const auto &pair : messages) {
-        QString line = pair.second;
+        QString line = pair.second; // строка "Отправитель:Текст"
         int colonIndex = line.indexOf(":");
         if (colonIndex != -1) {
             QString sender = line.left(colonIndex);
@@ -398,7 +375,6 @@ void MainWindow::on_chatsList_itemClicked(QListWidgetItem *item)
         }
     }
 }
-
 
 void MainWindow::on_chat_pushButton_clicked()
 {
@@ -415,7 +391,7 @@ void MainWindow::on_chat_pushButton_clicked()
     }
 
     CreateChat dialog(this);
-    // (опционально) можно передать контакты через setContacts, но пока не обязательно
+    dialog.setContacts(contacts); // список уже собран выше, без обращения к БД
 
     if (dialog.exec() == QDialog::Accepted) {
         QString newChatName = dialog.getChatName();

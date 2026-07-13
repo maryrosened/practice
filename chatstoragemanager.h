@@ -10,12 +10,16 @@
 #include <QDebug>
 #include <QDir>
 #include <QUuid>
+#include <QDateTime>
+
+#include "databasemanager.h"
 
 class ChatStorageManager : public QObject
 {
     Q_OBJECT
 public:
     explicit ChatStorageManager(QObject *parent = nullptr);
+    ~ChatStorageManager();
 
     QStringList getGroupMembers(const QString &chatName);
 
@@ -30,6 +34,7 @@ public:
     void loadContacts();
     void loadProfile(QString &nickname, QString &avatarFullPath, QString &avatarFileName, QString &aboutMe);
     void saveGroupChatToFile(const QString &chatName, const QStringList &memberNames);
+    QList<QPair<QString, QString>> loadHistory(const QString &chatId);
 
     void saveFriendProfileData(const QString &uid, const QString &nickname, const QString &aboutMe);
     QStringList getFriendDataByName(const QString &searchName, QString &outUid);
@@ -44,6 +49,8 @@ public:
     //удаление контактов
     bool removeContactFromFile(const QString &uid);
 
+private:
+    DatabaseManager *dbManager;
 
 signals:
 

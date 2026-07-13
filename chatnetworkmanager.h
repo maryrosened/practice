@@ -35,6 +35,7 @@ public:
     void sendMyProfileToPeer(QTcpSocket *socket);
     void broadcastMyProfile();
     void requestProfileFromPeer(const QString &peerName);
+    void setStorageManager(ChatStorageManager *manager);
 
 signals:
     // Сигналы для связи с UI (MainWindow будет их ловить)
@@ -57,7 +58,7 @@ private:
 
 private:
 
-    ChatStorageManager *storageManager;
+    ChatStorageManager *storageManager = nullptr;
 
     // Сетевые объекты
     QTcpServer *TcpServer = nullptr;

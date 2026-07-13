@@ -10,6 +10,7 @@ SOURCES += \
     chatnetworkmanager.cpp \
     chatstoragemanager.cpp \
     createchat.cpp \
+    databasemanager.cpp \
     friendprofile.cpp \
     indicatormanager.cpp \
     main.cpp \
@@ -20,6 +21,7 @@ HEADERS += \
     chatnetworkmanager.h \
     chatstoragemanager.h \
     createchat.h \
+    databasemanager.h \
     friendprofile.h \
     indicatormanager.h \
     mainwindow.h \
@@ -36,3 +38,5 @@ FORMS += \
 qnx: target.path = /tmp/$${TARGET}/bin
 else: unix:!android: target.path = /opt/$${TARGET}/bin
 !isEmpty(target.path): INSTALLS += target
+
+QT += sql

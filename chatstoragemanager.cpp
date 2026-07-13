@@ -2,9 +2,20 @@
 
 ChatStorageManager::ChatStorageManager(QObject *parent)
     : QObject{parent}
-{}
+{
+    dbManager = new DatabaseManager(this);
+    if (!dbManager->initDatabase()) {
+        qDebug() << "Не удалось инициализировать БД";
+    }
+}
 
-//генерация и запись уникального идентификатора пользователям
+ChatStorageManager::~ChatStorageManager()
+{
+    // dbManager удалится автоматически как дочерний объект
+}
+
+
+//генерация и запись уникального идентификатора пользователям (остается пока в файле)
 QByteArray ChatStorageManager::getPersistentClientId()
 {
     QFile file("client_id.txt");
@@ -30,22 +41,20 @@ QByteArray ChatStorageManager::getPersistentClientId()
 
 
 // Метод для записи истории чата
-void ChatStorageManager::writeMessageToFile(const QString &chatKey, const QString &sender, const QString &message, const QString &msgId)
+void ChatStorageManager::writeMessageToFile(const QString &chatKey, const QString &sender,
+                                            const QString &message, const QString &msgId)
 {
-    QString cleanKey = chatKey.trimmed();
-    QFile historyFile("history_" + cleanKey + ".txt");
-    if (historyFile.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text)) {
-        QTextStream out(&historyFile);
-        if (!msgId.isEmpty()) {
-            // msgId имеет формат UID_timestamp, извлекаем timestamp
-            int underscore = msgId.indexOf('_');
-            QString timestamp = (underscore != -1) ? msgId.mid(underscore + 1) : msgId;
-            out << timestamp << ";" << sender.trimmed() << ":" << message << "\n";
-        } else {
-            out << sender.trimmed() << ":" << message << "\n"; // старый формат
-        }
-        historyFile.close();
+    // Извлекаем timestamp из msgId (формат UID_timestamp)
+    QString timestamp;
+    if (!msgId.isEmpty()) {
+        int underscore = msgId.indexOf('_');
+        timestamp = (underscore != -1) ? msgId.mid(underscore + 1) : msgId;
+    } else {
+        // Если msgId нет, ставим текущее время как fallback
+        timestamp = QDateTime::currentDateTime().toString("yyyyMMddhhmmsszzz");
     }
+
+    dbManager->insertMessage(chatKey.trimmed(), sender.trimmed(), message, timestamp, msgId);
 }
 
 // Метод для записи списка чатов
@@ -53,190 +62,64 @@ void ChatStorageManager::saveChatToFile(const QString &uid)
 {
     if (uid.isEmpty() || uid == "Grup" || uid == "Группа") return;
 
-    // Проверяем, нет ли уже такого чата
-    QFile checkFile("chats.txt");
-    if (checkFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
-        QTextStream in(&checkFile);
-        in.setCodec("UTF-8");
-        while (!in.atEnd()) {
-            QString line = in.readLine().trimmed();
-            if (line == (QStringLiteral("Лично;") + uid)) {
-                checkFile.close();
-                return;
-            }
-        }
-        checkFile.close();
-    }
-
-    QFile chatsFile("chats.txt");
-    if (chatsFile.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text)) {
-        QTextStream out(&chatsFile);
-        out.setCodec("UTF-8");
-        out << QStringLiteral("Лично;") << uid.trimmed() << "\n";
-        chatsFile.close();
-    }
+    // Для личного чата имя не храним в таблице чатов – будет браться из контактов
+    dbManager->insertChat(uid, 0, QString());
 }
 
 // специальный метод для создания беседы
 void ChatStorageManager::saveGroupChatToFile(const QString &chatName, const QStringList &memberUids)
 {
     if (chatName.isEmpty()) return;
-
-    QString membersStr = memberUids.join(",");
-    QString record = QStringLiteral("Беседа;") + chatName.trimmed() + ";" + membersStr;
-    // Проверяем, нет ли уже такой беседы
-    QFile checkFile("chats.txt");
-    if (checkFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
-        QTextStream in(&checkFile);
-
-        in.setCodec("UTF-8");
-
-        while (!in.atEnd()) {
-            if (in.readLine().trimmed() == record) {
-                checkFile.close();
-                return;
-            }
-        }
-        checkFile.close();
-    }
-
-    QFile chatsFile("chats.txt");
-    if (chatsFile.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text)) {
-        QTextStream out(&chatsFile);
-
-        out.setCodec("UTF-8");
-
-        out << record << "\n";
-        chatsFile.close();
-    }
+    dbManager->saveGroupChat(chatName, memberUids);
 }
 
-//метод поиска участников по uid
 QStringList ChatStorageManager::getGroupMembers(const QString &chatName)
 {
-    QStringList uids;
-    QFile chatsFile("chats.txt");
-    if (!chatsFile.open(QIODevice::ReadOnly | QIODevice::Text)) return uids;
-
-    QTextStream in(&chatsFile);
-
-    in.setCodec("UTF-8");
-
-    while (!in.atEnd()) {
-        QString line = in.readLine().trimmed();
-        if (line.startsWith("Беседа;")) {
-            QStringList parts = line.split(";");
-            if (parts.size() >= 3 && parts[1] == chatName) {
-                uids = parts[2].split(","); // Разбиваем обратно по запятой
-                break;
-            }
-        }
-    }
-    chatsFile.close();
-    return uids;
+    return dbManager->getGroupMembers(chatName);
 }
 
 
 // Метод для сохранения контакта в файл
 void ChatStorageManager::saveContactToFile(const QString &uid, const QString &name, const QString &ip)
 {
-    QFile checkFile("contacts.txt");
-    if (checkFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
-        QTextStream in(&checkFile);
-        in.setCodec("UTF-8");
-        while (!in.atEnd()) {
-            QStringList parts = in.readLine().trimmed().split(";");
-            if (!parts.isEmpty() && parts[0] == uid.trimmed()) {
-                checkFile.close();
-                return; // уже есть такой контакт
-            }
-        }
-        checkFile.close();
-    }
-
-    QFile contactsFile("contacts.txt");
-    if (contactsFile.open(QIODevice::WriteOnly | QIODevice::Append | QIODevice::Text)) {
-        QTextStream out(&contactsFile);
-        out.setCodec("UTF-8");
-        out << uid.trimmed() << ";" << name.trimmed() << ";" << ip.trimmed() << "\n";
-        contactsFile.close();
-    }
+    dbManager->insertContact(uid, name, ip);
 }
 
-//метод для обновления контактов в списке друзей
 bool ChatStorageManager::updateContactName(const QString &uid, const QString &newName)
 {
-    QFile file("contacts.txt");
-    if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
-        return false;
-
-    QStringList lines;
-    QTextStream in(&file);
-    bool found = false;
-    while (!in.atEnd()) {
-        QString line = in.readLine();
-        QStringList parts = line.trimmed().split(";");
-        if (parts.size() >= 3 && parts[0] == uid) {
-            lines.append(uid + ";" + newName + ";" + parts[2]);
-            found = true;
-        } else {
-            lines.append(line);
-        }
-    }
-    file.close();
-
-    if (!found) return false;
-
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::Truncate))
-        return false;
-
-    QTextStream out(&file);
-    for (const QString &line : lines) {
-        out << line << "\n";
-    }
-    file.close();
-    return true;
+    return dbManager->updateContactName(uid, newName);
 }
 
-QStringList ChatStorageManager::getFriendDataByUid(const QString &uid, QString &outName)
+bool ChatStorageManager::removeContactFromFile(const QString &uid)
 {
-    QStringList result;
-    QFile file("friends_profiles.txt");
-    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) return result;
-
-    QTextStream in(&file);
-    while (!in.atEnd()) {
-        QString line = in.readLine().trimmed();
-        QStringList parts = line.split(";");
-        if (parts.size() >= 3 && parts[0] == uid) {
-            result = parts; // [uid, name, aboutMe]
-            outName = parts[1];
-            break;
-        }
-    }
-    file.close();
-    return result;
+    return dbManager->removeContact(uid);
 }
 
 // Метод для выгрузки из контактов
 void ChatStorageManager::loadContacts()
 {
-    QFile contactsFile("contacts.txt");
-    if (!contactsFile.open(QIODevice::ReadOnly | QIODevice::Text)) return;
-
-    QTextStream in(&contactsFile);
-    while (!in.atEnd()) {
-        QString line = in.readLine().trimmed();
-        if (line.isEmpty()) continue;
-
-        QStringList parts = line.split(";");
-        if (parts.size() < 3) continue; // uid;name;ip
-
-        emit contactLoaded(parts[0], parts[1], parts[2]); // uid, name, ip
+    QList<QStringList> contacts = dbManager->loadAllContacts();
+    for (const QStringList &row : contacts) {
+        if (row.size() >= 3) {
+            emit contactLoaded(row[0], row[1], row[2]);
+        }
     }
-    contactsFile.close();
 }
 
+void ChatStorageManager::loadChats()
+{
+    QList<QPair<QString, int>> chats = dbManager->loadAllChats();
+    for (const auto &chat : chats) {
+        emit chatLoaded(chat.first, chat.second);
+    }
+}
+
+QList<QPair<QString, QString>> ChatStorageManager::loadHistory(const QString &chatId)
+{
+    return dbManager->loadMessages(chatId);
+}
+
+// профиль текущего пользователя (в файле)
 void ChatStorageManager::loadProfile(QString &nickname, QString &avatarFullPath, QString &avatarFileName, QString &aboutMe)
 {
     QFile profileFile("profile.txt");
@@ -258,47 +141,10 @@ void ChatStorageManager::loadProfile(QString &nickname, QString &avatarFullPath,
         }
 
         profileFile.close();
-        qDebug() << "💾 ФАЙЛ: Профиль успешно прочитан менеджером хранилища.";
+        qDebug() << "ФАЙЛ: Профиль успешно прочитан менеджером хранилища.";
     } else {
-        qDebug() << "⚠️ ФАЙЛ: Файл профиля profile.txt не найден. Используются пустые значения.";
+        qDebug() << "ФАЙЛ: Файл профиля profile.txt не найден. Используются пустые значения.";
     }
-}
-
-void ChatStorageManager::loadChats()
-{
-    QFile chatsFile("chats.txt");
-    if (!chatsFile.open(QIODevice::ReadOnly | QIODevice::Text)) return;
-
-    QTextStream in(&chatsFile);
-    in.setCodec("UTF-8"); // Фиксируем UTF-8 для чтения
-
-    while (!in.atEnd()) {
-        QString line = in.readLine().trimmed();
-        if (line.isEmpty() || line == "Grup" || line == "Группа") continue;
-
-        // Если строка содержит мусор вида ГђВ›ГђВё, переводим её обратно в нормальный текст
-        if (line.contains("Гђ") || line.contains("Рђ") || line.contains("СЃ")) {
-            QByteArray rawBytes = line.toLatin1(); // Откатываем двойную кодировку
-            line = QString::fromUtf8(rawBytes);    // Превращаем в чистый русский UTF-8
-        }
-        // --------------------------------------------
-
-        if (line.startsWith("Лично;")) {
-            QStringList parts = line.split(";");
-            if (parts.size() >= 2) {
-                emit chatLoaded(parts[1], 0); // 0 - личный (UID)
-            }
-        } else if (line.startsWith("Беседа;")) {
-            QStringList parts = line.split(";");
-            if (parts.size() >= 2) {
-                emit chatLoaded(parts[1], 1); // 1 - группа (название)
-            }
-        } else {
-            // старый формат (просто имя) — считаем личным по имени, но лучше мигрировать
-            emit chatLoaded(line, 0);
-        }
-    }
-    chatsFile.close();
 }
 
 void ChatStorageManager::saveProfileToFile(const QString &nickname, const QString &avatarPath, const QString &aboutMe)
@@ -313,118 +159,28 @@ void ChatStorageManager::saveProfileToFile(const QString &nickname, const QStrin
         out << avatarPath.trimmed() << "\n";     // 2-я строка: Путь к картинке
         out << aboutMe.trimmed() << "\n";        // 3-я строка: Информация "О себе"
         file.close();
-        qDebug() << "💾 ФАЙЛ: Обновленные данные профиля успешно сохранены в profile.txt";
+        qDebug() << "ФАЙЛ: Обновленные данные профиля успешно сохранены в profile.txt";
     } else {
-        qDebug() << "❌ ОШИБКА ФАЙЛА: Не удалось сохранить профиль:" << file.errorString();
+        qDebug() << "ОШИБКА ФАЙЛА: Не удалось сохранить профиль:" << file.errorString();
     }
 }
 
-// 1. Новый метод: Сохраняет или перезаписывает профиль друга по его уникальному UID
-void ChatStorageManager::saveFriendProfileData(const QString &uid, const QString &nickname, const QString &aboutMe)
+// Сохраняет или перезаписывает профиль друга по его уникальному UID
+void ChatStorageManager::saveFriendProfileData(const QString &uid, const QString &nickname,
+                                               const QString &aboutMe)
 {
-    // Гарантируем создание папки для кэша картинок
-    QDir dir;
-    if (!dir.exists("cache_profiles")) {
-        dir.mkdir("cache_profiles");
-    }
-
-    QMap<QString, QStringList> directory;
-
-    // Читаем старую общую базу профилей друзей, если она существует
-    QFile fileRead("friends_profiles.txt");
-    if (fileRead.open(QIODevice::ReadOnly | QIODevice::Text)) {
-        QTextStream in(&fileRead);
-
-        in.setCodec("UTF-8");
-
-        while (!in.atEnd()) {
-            QString line = in.readLine().trimmed();
-            QStringList parts = line.split(";");
-            if (parts.size() >= 3) {
-                directory[parts[0]] = parts; // Ключ для поиска — UID
-            }
-        }
-        fileRead.close();
-    }
-
-    // Добавляем новую запись или перезаписываем старую (если друг сменил ник или статус)
-    directory[uid.trimmed()] = QStringList() << uid.trimmed() << nickname.trimmed() << aboutMe.trimmed();
-
-    // Записываем всю обновленную базу обратно в файл friends_profiles.txt
-    QFile fileWrite("friends_profiles.txt");
-    if (fileWrite.open(QIODevice::WriteOnly | QIODevice::Text)) {
-        QTextStream out(&fileWrite);
-
-        out.setCodec("UTF-8");
-
-        for (auto it = directory.begin(); it != directory.end(); ++it) {
-            out << it.value().join(";") << "\n";
-        }
-        fileWrite.close();
-        qDebug() << "💾 ФАЙЛ: База профилей друзей обновлена на диске для:" << nickname;
-    }
+    // Аватарка сохраняется отдельно в cache_profiles/ (делается в ChatNetworkManager)
+    dbManager->saveFriendProfile(uid, nickname, aboutMe);
 }
 
-// 2. Новый метод: Ищет данные друга по его отображаемому имени (нужно для вызова формы из UI)
+QStringList ChatStorageManager::getFriendDataByUid(const QString &uid, QString &outName)
+{
+    return dbManager->getFriendDataByUid(uid, outName);
+}
+
 QStringList ChatStorageManager::getFriendDataByName(const QString &searchName, QString &outUid)
 {
-    QStringList result; // Вернет список: [0] - UID, [1] - Ник, [2] - О себе
-    QFile file("friends_profiles.txt");
-    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) return result;
-
-    QTextStream in(&file);
-
-    in.setCodec("UTF-8");
-
-    while (!in.atEnd()) {
-        QString line = in.readLine().trimmed();
-        QStringList parts = line.split(";");
-        if (parts.size() >= 3 && parts[1] == searchName.trimmed()) {
-            result = parts;
-            outUid = parts[0]; // Передаем UID обратно в MainWindow по ссылке
-            break;
-        }
-    }
-    file.close();
-    return result;
-}
-
-//удаление контактов
-bool ChatStorageManager::removeContactFromFile(const QString &uid)
-{
-    QFile file("contacts.txt");
-    if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
-        return false;
-
-    QStringList lines;
-    QTextStream in(&file);
-    bool found = false;
-    while (!in.atEnd()) {
-        QString line = in.readLine();
-        QStringList parts = line.trimmed().split(";");
-        if (parts.size() >= 3 && parts[0] == uid) {
-            found = true;
-            continue;
-        }
-        lines.append(line);
-    }
-    file.close();
-
-    if (!found) return false;
-
-    if (lines.isEmpty()) {
-        return file.remove();
-    }
-
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::Truncate))
-        return false;
-
-    QTextStream out(&file);
-    for (const QString &line : lines) {
-        out << line << "\n";
-    }
-    file.close();
-    return true;
+    return dbManager->getFriendDataByName(searchName, outUid);
 }
 
 
