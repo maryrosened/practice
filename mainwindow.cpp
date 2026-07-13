@@ -16,6 +16,18 @@ MainWindow::MainWindow(QWidget *parent)
     ui->messageList->setFocusPolicy(Qt::NoFocus); // полностью убираем фокус клавиатуры
     indicatorManager = new IndicatorManager(ui->contactsList, ui->chatsList, this);
 
+    //пкм по чатам
+    ui->chatsList->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(ui->chatsList, &QListWidget::customContextMenuRequested, this, &MainWindow::showChatContextMenu);
+
+    //пкм по списку онлайна
+    ui->onlineList->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(ui->onlineList, &QListWidget::customContextMenuRequested, this, &MainWindow::showPeerContextMenu);
+
+    //пкм по контактам
+    ui->contactsList->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(ui->contactsList, &QListWidget::customContextMenuRequested, this, &MainWindow::showPeerContextMenu);
+
     setWindowTitle("Мой еле говорящий чадик");
 
     storageManager = new ChatStorageManager(this);
@@ -165,6 +177,7 @@ MainWindow::MainWindow(QWidget *parent)
         item->setData(Qt::UserRole, chatId);
         item->setData(Qt::UserRole + 1, displayName); // <-- ДОБАВИТЬ (чистое имя)
         item->setData(Qt::UserRole + 2, type);
+        applyChatStyle(item, chatId);
         ui->chatsList->addItem(item);
     });
 
@@ -261,28 +274,6 @@ void MainWindow::on_profile_clicked()
 
         qDebug() << "✅ Профиль успешно изменен локально и разослан друзьям!";
     }
-}
-
-
-
-void MainWindow::on_onlineList_itemClicked(QListWidgetItem *item)
-{
-    if (!item) return;
-    QByteArray uid = item->data(Qt::UserRole).toByteArray();
-    QString uidStr = QString::fromUtf8(uid);
-    QString name = item->text();
-
-    // Проверяем, есть ли уже чат с этим UID
-    for (int i = 0; i < ui->chatsList->count(); ++i) {
-        if (ui->chatsList->item(i)->data(Qt::UserRole).toString() == uidStr)
-            return;
-    }
-    QListWidgetItem *chatItem = new QListWidgetItem(name);
-    chatItem->setData(Qt::UserRole, uidStr);
-    chatItem->setData(Qt::UserRole + 1, name);
-    chatItem->setData(Qt::UserRole + 2, 0);
-    ui->chatsList->addItem(chatItem);
-    storageManager->saveChatToFile(uidStr);
 }
 
 
@@ -413,6 +404,7 @@ void MainWindow::on_chat_pushButton_clicked()
         item->setData(Qt::UserRole, newChatName);
         item->setData(Qt::UserRole + 1, newChatName);
         item->setData(Qt::UserRole + 2, 1);
+        applyChatStyle(item, newChatName);
         ui->chatsList->addItem(item);
         storageManager->writeMessageToFile(newChatName, "Система", "Вы создали беседу '" + newChatName + "'");
 
@@ -458,6 +450,122 @@ void MainWindow::onProfileReceived(const QString &uid, const QString &name, cons
                 indicatorManager->renameChat(uid, name);
                 break;
             }
+        }
+    }
+}
+
+//удаление закрепление чатов
+void MainWindow::showChatContextMenu(const QPoint &pos)
+{
+    QListWidgetItem *item = ui->chatsList->itemAt(pos);
+    if (!item) return;
+
+    QString chatId = item->data(Qt::UserRole).toString();
+    int type = item->data(Qt::UserRole + 2).toInt();
+    if (type == -1) return; // нельзя удалять/закреплять "Группа"
+
+    QMenu menu;
+    QAction *deleteAction = menu.addAction("Удалить чат");
+    QAction *pinAction;
+
+    bool isPinned = storageManager->isChatPinned(chatId);
+    if (isPinned) {
+        pinAction = menu.addAction("Открепить чат");
+    } else {
+        pinAction = menu.addAction("Закрепить чат");
+    }
+
+    QAction *selected = menu.exec(ui->chatsList->mapToGlobal(pos));
+    if (selected == deleteAction) {
+        // Удаление
+        if (storageManager->removeChat(chatId)) {
+            delete item;
+            if (currentActiveChat == chatId) {
+                currentActiveChat = "Группа";
+                currentChatPeerName = "";
+                // переключиться на группу
+                QList<QListWidgetItem*> items = ui->chatsList->findItems("Группа", Qt::MatchExactly);
+                if (!items.isEmpty()) {
+                    on_chatsList_itemClicked(items.first());
+                } else {
+                    ui->messageList->clear();
+                }
+            }
+        } else {
+            QMessageBox::warning(this, "Ошибка", "Не удалось удалить чат.");
+        }
+    } else if (selected == pinAction) {
+        // Закрепление/открепление
+        bool newPinned = !isPinned;
+        if (storageManager->setChatPinned(chatId, newPinned)) {
+            // Перезагружаем список чатов, чтобы обновить порядок
+            // Проще всего перезагрузить чаты заново
+            ui->chatsList->clear();
+            // Добавить группу
+            QListWidgetItem *groupItem = new QListWidgetItem("Группа");
+            groupItem->setData(Qt::UserRole, "Группа");
+            groupItem->setData(Qt::UserRole + 1, "Группа");
+            groupItem->setData(Qt::UserRole + 2, -1);
+            ui->chatsList->addItem(groupItem);
+            // Загрузить чаты из БД через сигнал chatLoaded
+            storageManager->loadChats();
+        } else {
+            QMessageBox::warning(this, "Ошибка", "Не удалось изменить статус закрепления.");
+        }
+    }
+}
+
+//оттенок закрепленного чата
+void MainWindow::applyChatStyle(QListWidgetItem *item, const QString &chatId)
+{
+    if (storageManager->isChatPinned(chatId)) {
+        item->setBackground(QBrush(QColor(250, 220, 255))); // светло-розовый
+    } else {
+        item->setBackground(QBrush()); // прозрачный (сброс)
+    }
+}
+
+//создание чата по пкм
+void MainWindow::showPeerContextMenu(const QPoint &pos)
+{
+    QListWidget *list = qobject_cast<QListWidget*>(sender());
+    if (!list) return;
+
+    QListWidgetItem *item = list->itemAt(pos);
+    if (!item) return;
+
+    QString name = item->text();
+    QByteArray uid = item->data(Qt::UserRole).toByteArray();
+    QString uidStr = QString::fromUtf8(uid);
+
+    QMenu menu;
+    QAction *writeAction = menu.addAction("Написать личное сообщение");
+    QAction *selected = menu.exec(list->mapToGlobal(pos));
+    if (selected == writeAction) {
+        // Проверяем, есть ли уже чат с этим UID
+        bool chatExists = false;
+        for (int i = 0; i < ui->chatsList->count(); ++i) {
+            QListWidgetItem *chatItem = ui->chatsList->item(i);
+            if (chatItem->data(Qt::UserRole).toString() == uidStr) {
+                chatExists = true;
+                // Переключаемся на этот чат
+                ui->chatsList->setCurrentItem(chatItem);
+                on_chatsList_itemClicked(chatItem);
+                break;
+            }
+        }
+        if (!chatExists) {
+            // Создаём новый личный чат
+            QListWidgetItem *chatItem = new QListWidgetItem(name);
+            chatItem->setData(Qt::UserRole, uidStr);
+            chatItem->setData(Qt::UserRole + 1, name);
+            chatItem->setData(Qt::UserRole + 2, 0);
+            applyChatStyle(chatItem, uidStr); // учтёт закрепление (если есть)
+            ui->chatsList->addItem(chatItem);
+            storageManager->saveChatToFile(uidStr);
+            // Переключаемся на него
+            ui->chatsList->setCurrentItem(chatItem);
+            on_chatsList_itemClicked(chatItem);
         }
     }
 }

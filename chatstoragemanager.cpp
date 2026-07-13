@@ -153,4 +153,18 @@ QString ChatStorageManager::getMyAboutMe() const
     return QString();
 }
 
+//закрепленные чаты
+bool ChatStorageManager::setChatPinned(const QString &chatId, bool pinned)
+{
+    return dbManager->setChatPinned(chatId, pinned);
+}
+bool ChatStorageManager::isChatPinned(const QString &chatId)
+{
+    return dbManager->isChatPinned(chatId);
+}
 
+//удаление чатов
+bool ChatStorageManager::removeChat(const QString &chatId)
+{
+    return dbManager->removeChat(chatId);
+}

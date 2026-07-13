@@ -7,6 +7,7 @@
 #include <QListWidgetItem>
 #include <QMap>
 #include <QUuid>
+#include <QMenu>
 
 #include "profiledialog.h"
 #include "createchat.h"
@@ -36,15 +37,17 @@ private slots:
     void on_sendMessage_clicked();
     void on_inputMessage_returnPressed();
     void on_profile_clicked();
-    void on_onlineList_itemClicked(QListWidgetItem *item);
     void on_contactsList_itemClicked(QListWidgetItem *item);
     void on_addContacts_clicked();
     void on_chatsList_itemClicked(QListWidgetItem *item);
     void on_chat_pushButton_clicked();
     void onProfileReceived(const QString &uid, const QString &name, const QString &aboutMe);
+    void showChatContextMenu(const QPoint &pos);
+    void showPeerContextMenu(const QPoint &pos);
 private:
     // Вспомогательные интерфейсные методы
     void appendToLog(const QString &sender, const QString &message, const QString &avatarPathOrName);
+    void applyChatStyle(QListWidgetItem *item, const QString &chatId);
 
 private:
     Ui::MainWindow *ui;

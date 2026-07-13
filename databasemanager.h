@@ -52,6 +52,10 @@ public:
     bool saveLocalProfile(const QString &nickname, const QString &avatarPath, const QString &aboutMe);
     QStringList loadLocalProfile(); // возвращает {uid, nickname, avatarPath, aboutMe}
 
+    //закрепление открепление чата
+    bool setChatPinned(const QString &chatId, bool pinned);
+    bool isChatPinned(const QString &chatId);
+
 private:
     QSqlDatabase db;
     bool createTables();

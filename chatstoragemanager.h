@@ -50,6 +50,13 @@ public:
     //удаление контактов
     bool removeContactFromFile(const QString &uid);
 
+    //закрепленные чаты
+    bool setChatPinned(const QString &chatId, bool pinned);
+    bool isChatPinned(const QString &chatId);
+
+    //удаление чатов
+    bool removeChat(const QString &chatId);
+
 private:
     DatabaseManager *dbManager;
 

@@ -42,12 +42,13 @@ bool DatabaseManager::createTables()
         "ip TEXT)"
         );
 
-    // Таблица чатов
+    // Таблица чатов + закрепление
     ok &= query.exec(
         "CREATE TABLE IF NOT EXISTS chats ("
         "id TEXT PRIMARY KEY,"
         "type INTEGER NOT NULL,"
-        "display_name TEXT)"
+        "display_name TEXT,"
+        "pinned INTEGER DEFAULT 0)"
         );
 
     // Таблица групповых чатов (для хранения участников)
@@ -169,7 +170,7 @@ bool DatabaseManager::removeChat(const QString &chatId)
 QList<QPair<QString, int>> DatabaseManager::loadAllChats()
 {
     QList<QPair<QString, int>> result;
-    QSqlQuery query("SELECT id, type FROM chats");
+    QSqlQuery query("SELECT id, type FROM chats ORDER BY pinned DESC");
     while (query.next()) {
         result.append(qMakePair(query.value(0).toString(), query.value(1).toInt()));
     }
@@ -366,4 +367,25 @@ QStringList DatabaseManager::loadLocalProfile()
         << query.value(3).toString();
     }
     return result;
+}
+
+//закрепление и открепление чата
+bool DatabaseManager::setChatPinned(const QString &chatId, bool pinned)
+{
+    QSqlQuery query;
+    query.prepare("UPDATE chats SET pinned = :pinned WHERE id = :id");
+    query.bindValue(":pinned", pinned ? 1 : 0);
+    query.bindValue(":id", chatId);
+    return query.exec();
+}
+
+bool DatabaseManager::isChatPinned(const QString &chatId)
+{
+    QSqlQuery query;
+    query.prepare("SELECT pinned FROM chats WHERE id = :id");
+    query.bindValue(":id", chatId);
+    if (query.exec() && query.next()) {
+        return query.value(0).toInt() == 1;
+    }
+    return false;
 }
