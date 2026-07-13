@@ -415,6 +415,10 @@ void MainWindow::on_chat_pushButton_clicked()
         item->setData(Qt::UserRole + 2, 1);
         ui->chatsList->addItem(item);
         storageManager->writeMessageToFile(newChatName, "Система", "Вы создали беседу '" + newChatName + "'");
+
+        // Отправляем системное сообщение всем участникам, чтобы они создали чат
+        QString systemMessage = QString("%1 добавил вас в группу '%2'").arg(myNickname, newChatName);
+        networkManager->sendMessage(newChatName, systemMessage, true, memberUids);
     }
 }
 

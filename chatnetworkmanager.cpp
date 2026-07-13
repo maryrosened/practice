@@ -551,16 +551,12 @@ void ChatNetworkManager::sendMyProfileToPeer(QTcpSocket *socket)
 {
     if (!socket || socket->state() != QAbstractSocket::ConnectedState) return;
 
-    // Читаем актуальный статус "О себе" прямо из файла профиля
-    QString tempNick, tempAvatarPath, tempAvatarName, localAboutMe = "Всем привет!";
-
-    QFile profileFile("profile.txt");
-    if (profileFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
-        QTextStream in(&profileFile);
-        if (!in.atEnd()) in.readLine(); // Пропускаем ник
-        if (!in.atEnd()) in.readLine(); // Пропускаем аватар
-        if (!in.atEnd()) localAboutMe = in.readLine().trimmed(); // Читаем "О себе"
-        profileFile.close();
+    QString localAboutMe = "Всем привет!";
+    if (storageManager) {
+        QString about = storageManager->getMyAboutMe();
+        if (!about.isEmpty()) {
+            localAboutMe = about;
+        }
     }
 
     QFile avatarFile("my_avatar.png");
@@ -572,7 +568,7 @@ void ChatNetworkManager::sendMyProfileToPeer(QTcpSocket *socket)
 
     QString packetText = QString("%1;PROFILE;%2;%3;%4\n")
                              .arg(myNickname)
-                             .arg(localAboutMe) // Используем считанный статус
+                             .arg(localAboutMe)
                              .arg(base64Avatar)
                              .arg(QString(localUniqueId));
 

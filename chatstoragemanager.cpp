@@ -15,28 +15,10 @@ ChatStorageManager::~ChatStorageManager()
 }
 
 
-//генерация и запись уникального идентификатора пользователям (остается пока в файле)
+//генерация и запись уникального идентификатора пользователям
 QByteArray ChatStorageManager::getPersistentClientId()
 {
-    QFile file("client_id.txt");
-    if (file.open(QIODevice::ReadOnly | QIODevice::Text)) {
-        QByteArray id = file.readAll().trimmed();
-        if (!id.isEmpty()) {
-            return id;
-        }
-        file.close();
-    }
-
-    // Если файла нет или он пуст — генерируем новый
-    QUuid newId = QUuid::createUuid();
-    QByteArray id = newId.toByteArray();
-
-    if (file.open(QIODevice::WriteOnly | QIODevice::Text)) {
-        file.write(id);
-        file.close();
-    }
-
-    return id;
+    return dbManager->getLocalUid();
 }
 
 
@@ -119,50 +101,29 @@ QList<QPair<QString, QString>> ChatStorageManager::loadHistory(const QString &ch
     return dbManager->loadMessages(chatId);
 }
 
-// профиль текущего пользователя (в файле)
+// профиль текущего пользователя
 void ChatStorageManager::loadProfile(QString &nickname, QString &avatarFullPath, QString &avatarFileName, QString &aboutMe)
 {
-    QFile profileFile("profile.txt");
-    if (profileFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
-        QTextStream in(&profileFile);
-
-        in.setCodec("UTF-8");
-
-        if (!in.atEnd()) {
-            nickname = in.readLine().trimmed(); // Читаем 1-ю строку (Ник)
-        }
-        if (!in.atEnd()) {
-            avatarFullPath = in.readLine().trimmed(); // Читаем 2-ю строку (Полный путь к фото)
-            QFileInfo fileInfo(avatarFullPath);
-            avatarFileName = fileInfo.fileName(); // Извлекаем короткое имя файла для сети
-        }
-        if (!in.atEnd()) {
-            aboutMe = in.readLine().trimmed(); // Читаем 3-ю строку (О себе)
-        }
-
-        profileFile.close();
-        qDebug() << "ФАЙЛ: Профиль успешно прочитан менеджером хранилища.";
+    QStringList profile = dbManager->loadLocalProfile();
+    if (profile.size() >= 4) {
+        nickname = profile[1];
+        avatarFullPath = profile[2];
+        QFileInfo fileInfo(avatarFullPath);
+        avatarFileName = fileInfo.fileName();
+        aboutMe = profile[3];
+        qDebug() << "Профиль загружен из БД";
     } else {
-        qDebug() << "ФАЙЛ: Файл профиля profile.txt не найден. Используются пустые значения.";
+        qDebug() << "Профиль в БД не найден, используются пустые значения";
+        nickname = "";
+        avatarFullPath = "";
+        avatarFileName = "";
+        aboutMe = "";
     }
 }
 
 void ChatStorageManager::saveProfileToFile(const QString &nickname, const QString &avatarPath, const QString &aboutMe)
 {
-    QFile file("profile.txt");
-    if (file.open(QIODevice::WriteOnly | QIODevice::Text)) {
-        QTextStream out(&file);
-
-        out.setCodec("UTF-8");
-
-        out << nickname.trimmed() << "\n";       // 1-я строка: Никнейм
-        out << avatarPath.trimmed() << "\n";     // 2-я строка: Путь к картинке
-        out << aboutMe.trimmed() << "\n";        // 3-я строка: Информация "О себе"
-        file.close();
-        qDebug() << "ФАЙЛ: Обновленные данные профиля успешно сохранены в profile.txt";
-    } else {
-        qDebug() << "ОШИБКА ФАЙЛА: Не удалось сохранить профиль:" << file.errorString();
-    }
+    dbManager->saveLocalProfile(nickname, avatarPath, aboutMe);
 }
 
 // Сохраняет или перезаписывает профиль друга по его уникальному UID
@@ -181,6 +142,15 @@ QStringList ChatStorageManager::getFriendDataByUid(const QString &uid, QString &
 QStringList ChatStorageManager::getFriendDataByName(const QString &searchName, QString &outUid)
 {
     return dbManager->getFriendDataByName(searchName, outUid);
+}
+
+QString ChatStorageManager::getMyAboutMe() const
+{
+    QStringList profile = dbManager->loadLocalProfile();
+    if (profile.size() >= 4) {
+        return profile[3]; // about_me
+    }
+    return QString();
 }
 
 

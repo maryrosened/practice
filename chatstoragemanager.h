@@ -45,6 +45,7 @@ public:
     //обновление имени контакта
     bool updateContactName(const QString &uid, const QString &newName);
     QStringList getFriendDataByUid(const QString &uid, QString &outName);
+    QString getMyAboutMe() const;
 
     //удаление контактов
     bool removeContactFromFile(const QString &uid);

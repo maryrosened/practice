@@ -47,6 +47,11 @@ public:
     QStringList getFriendDataByUid(const QString &uid, QString &outName);
     QStringList getFriendDataByName(const QString &searchName, QString &outUid);
 
+    // Локальный профиль (текущий пользователь)
+    QByteArray getLocalUid();
+    bool saveLocalProfile(const QString &nickname, const QString &avatarPath, const QString &aboutMe);
+    QStringList loadLocalProfile(); // возвращает {uid, nickname, avatarPath, aboutMe}
+
 private:
     QSqlDatabase db;
     bool createTables();

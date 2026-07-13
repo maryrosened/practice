@@ -79,6 +79,15 @@ bool DatabaseManager::createTables()
         "about_me TEXT)"
         );
 
+    //локальный профиль
+    ok &= query.exec(
+        "CREATE TABLE IF NOT EXISTS local_profile ("
+        "uid TEXT PRIMARY KEY,"
+        "nickname TEXT,"
+        "avatar_path TEXT,"
+        "about_me TEXT)"
+        );
+
     // Индексы для ускорения
     ok &= query.exec("CREATE INDEX IF NOT EXISTS idx_messages_chat_id ON messages(chat_id)");
     ok &= query.exec("CREATE INDEX IF NOT EXISTS idx_messages_timestamp ON messages(timestamp)");
@@ -86,7 +95,7 @@ bool DatabaseManager::createTables()
     return ok;
 }
 
-// --- Реализация методов (часть) ---
+// Реализация методов
 // Контакты
 bool DatabaseManager::insertContact(const QString &uid, const QString &name, const QString &ip)
 {
@@ -285,4 +294,76 @@ QStringList DatabaseManager::getFriendDataByName(const QString &searchName, QStr
         return QStringList() << query.value(0).toString() << query.value(1).toString() << query.value(2).toString();
     }
     return QStringList();
+}
+
+//методы для локального профиля и юид
+QByteArray DatabaseManager::getLocalUid()
+{
+    if (!db.isOpen()) {
+        qWarning() << "getLocalUid: БД не открыта";
+        return QByteArray();
+    }
+
+    QSqlQuery query;
+    query.exec("SELECT uid FROM local_profile LIMIT 1");
+    if (query.next()) {
+        return query.value(0).toByteArray();
+    }
+
+    // Нет записи – генерируем новый UID
+    QUuid newId = QUuid::createUuid();
+    QByteArray uid = newId.toByteArray();
+    QSqlQuery insert;
+    insert.prepare("INSERT INTO local_profile (uid) VALUES (:uid)");
+    insert.bindValue(":uid", QString::fromUtf8(uid));
+    if (!insert.exec()) {
+        qCritical() << "Ошибка вставки UID:" << insert.lastError().text();
+        return QByteArray();
+    }
+    return uid;
+}
+
+bool DatabaseManager::saveLocalProfile(const QString &nickname, const QString &avatarPath, const QString &aboutMe)
+{
+    if (!db.isOpen()) {
+        qWarning() << "saveLocalProfile: БД не открыта";
+        return false;
+    }
+
+    QByteArray uid = getLocalUid();
+    if (uid.isEmpty()) {
+        qWarning() << "saveLocalProfile: не удалось получить uid";
+        return false;
+    }
+
+    QSqlQuery query;
+    query.prepare("UPDATE local_profile SET nickname = :nickname, avatar_path = :avatar, about_me = :about WHERE uid = :uid");
+    query.bindValue(":nickname", nickname.trimmed());
+    query.bindValue(":avatar", avatarPath.trimmed());
+    query.bindValue(":about", aboutMe.trimmed());
+    query.bindValue(":uid", QString::fromUtf8(uid));
+    if (!query.exec()) {
+        qCritical() << "saveLocalProfile ошибка:" << query.lastError().text();
+        return false;
+    }
+    return true;
+}
+
+QStringList DatabaseManager::loadLocalProfile()
+{
+    QStringList result;
+    if (!db.isOpen()) {
+        qWarning() << "loadLocalProfile: БД не открыта";
+        return result;
+    }
+
+    QSqlQuery query;
+    query.exec("SELECT uid, nickname, avatar_path, about_me FROM local_profile LIMIT 1");
+    if (query.next()) {
+        result << query.value(0).toString()
+        << query.value(1).toString()
+        << query.value(2).toString()
+        << query.value(3).toString();
+    }
+    return result;
 }
