@@ -17,6 +17,7 @@ MainWindow::MainWindow(QWidget *parent)
     indicatorManager = new IndicatorManager(ui->contactsList, ui->chatsList, this);
     ui->chatsList->setIconSize(QSize(32, 32)); // иначе аватарки обрежутся до дефолтных 16x16
     ui->contactsList->setIconSize(QSize(32, 32));
+    ui->splitter->setSizes({750, 250});
 
     //пкм по чатам
     ui->chatsList->setContextMenuPolicy(Qt::CustomContextMenu);
