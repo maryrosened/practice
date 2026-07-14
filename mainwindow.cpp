@@ -15,6 +15,8 @@ MainWindow::MainWindow(QWidget *parent)
     ui->messageList->setReadOnly(true);
     ui->messageList->setFocusPolicy(Qt::NoFocus); // полностью убираем фокус клавиатуры
     indicatorManager = new IndicatorManager(ui->contactsList, ui->chatsList, this);
+    ui->chatsList->setIconSize(QSize(32, 32)); // иначе аватарки обрежутся до дефолтных 16x16
+    ui->contactsList->setIconSize(QSize(32, 32));
 
     //пкм по чатам
     ui->chatsList->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -41,7 +43,12 @@ MainWindow::MainWindow(QWidget *parent)
         QListWidgetItem *item = new QListWidgetItem(name);
         item->setData(Qt::UserRole, uid); // сохраняем UID
         item->setData(Qt::UserRole + 1, name);
+        item->setIcon(circularAvatarIcon(uid, name));
         ui->contactsList->addItem(item);
+        // По умолчанию считаем оффлайн, пока не придёт радар-пинг от этого
+        // UID — иначе после запуска у контактов нет вообще никакого кружка,
+        // пока кто-то первым не появится/не пропадёт из сети.
+        indicatorManager->setContactOnline(uid, false);
     });
 
     // загрузка сохраненных контактов из файла через менеджер
@@ -93,6 +100,7 @@ MainWindow::MainWindow(QWidget *parent)
         item->setData(Qt::UserRole, finalChatKey);
         item->setData(Qt::UserRole + 1, displayName); // чистое имя
         item->setData(Qt::UserRole + 2, type);
+        item->setIcon(circularAvatarIcon(finalChatKey, displayName)); // фото или буква — для любого типа
         ui->chatsList->addItem(item);
         storageManager->saveChatToFile(finalChatKey);
         }
@@ -153,6 +161,7 @@ MainWindow::MainWindow(QWidget *parent)
         groupItem->setData(Qt::UserRole, "Группа");
         groupItem->setData(Qt::UserRole + 1, "Группа");
         groupItem->setData(Qt::UserRole + 2, -1); // -1 для общего чата
+        groupItem->setIcon(circularAvatarIcon("Группа", "Группа"));
         ui->chatsList->addItem(groupItem);
     }
 
@@ -177,6 +186,7 @@ MainWindow::MainWindow(QWidget *parent)
         item->setData(Qt::UserRole, chatId);
         item->setData(Qt::UserRole + 1, displayName); // <-- ДОБАВИТЬ (чистое имя)
         item->setData(Qt::UserRole + 2, type);
+        item->setIcon(circularAvatarIcon(chatId, displayName)); // фото или цветной кружок с буквой
         applyChatStyle(item, chatId);
         ui->chatsList->addItem(item);
     });
@@ -272,7 +282,7 @@ void MainWindow::on_profile_clicked()
         // НОВОЕ: рассылаем обновлённый профиль всем подключённым друзьям
         networkManager->broadcastMyProfile();
 
-        qDebug() << "✅ Профиль успешно изменен локально и разослан друзьям!";
+        qDebug() << " Профиль успешно изменен локально и разослан друзьям!";
     }
 }
 
@@ -324,6 +334,7 @@ void MainWindow::on_addContacts_clicked()
 
     QListWidgetItem *newContactItem = new QListWidgetItem(name);
     newContactItem->setData(Qt::UserRole, uid);
+    newContactItem->setIcon(circularAvatarIcon(QString::fromUtf8(uid), name));
     ui->contactsList->addItem(newContactItem);
 
     // Добавить в контакты можно только того, кто прямо сейчас в списке "Онлайн" —
@@ -404,6 +415,7 @@ void MainWindow::on_chat_pushButton_clicked()
         item->setData(Qt::UserRole, newChatName);
         item->setData(Qt::UserRole + 1, newChatName);
         item->setData(Qt::UserRole + 2, 1);
+        item->setIcon(circularAvatarIcon(newChatName, newChatName));
         applyChatStyle(item, newChatName);
         ui->chatsList->addItem(item);
         storageManager->writeMessageToFile(newChatName, "Система", "Вы создали беседу '" + newChatName + "'");
@@ -438,6 +450,14 @@ void MainWindow::onProfileReceived(const QString &uid, const QString &name, cons
         // Контакт: сразу перерисуется с новым именем (индикатор online/offline сохранится)
         indicatorManager->renameContact(uid, name);
 
+        for (int i = 0; i < ui->contactsList->count(); ++i) {
+            QListWidgetItem *contactItem = ui->contactsList->item(i);
+            if (contactItem->data(Qt::UserRole).toString() == uid) {
+                contactItem->setIcon(circularAvatarIcon(uid, name));
+                break;
+            }
+        }
+
         // Личный чат с этим же UID (если он есть в списке чатов): тоже сразу
         // перерисуется с новым именем, счётчик непрочитанных при этом сохранится —
         // раньше здесь только обновлялись закэшированные данные, а видимый текст
@@ -448,6 +468,7 @@ void MainWindow::onProfileReceived(const QString &uid, const QString &name, cons
             int type = item->data(Qt::UserRole + 2).toInt();
             if (type == 0 && item->data(Qt::UserRole).toString() == uid) {
                 indicatorManager->renameChat(uid, name);
+                item->setIcon(circularAvatarIcon(uid, name));
                 break;
             }
         }
@@ -506,6 +527,7 @@ void MainWindow::showChatContextMenu(const QPoint &pos)
             groupItem->setData(Qt::UserRole, "Группа");
             groupItem->setData(Qt::UserRole + 1, "Группа");
             groupItem->setData(Qt::UserRole + 2, -1);
+            groupItem->setIcon(circularAvatarIcon("Группа", "Группа"));
             ui->chatsList->addItem(groupItem);
             // Загрузить чаты из БД через сигнал chatLoaded
             storageManager->loadChats();
@@ -519,10 +541,58 @@ void MainWindow::showChatContextMenu(const QPoint &pos)
 void MainWindow::applyChatStyle(QListWidgetItem *item, const QString &chatId)
 {
     if (storageManager->isChatPinned(chatId)) {
-        item->setBackground(QBrush(QColor(250, 220, 255))); // светло-розовый
+        item->setBackground(QBrush(QColor(64, 70, 75, 150))); // цвет
     } else {
         item->setBackground(QBrush()); // прозрачный (сброс)
     }
+}
+
+// Круглая иконка чата: кэшированное фото, либо цветной кружок с буквой
+QIcon MainWindow::circularAvatarIcon(const QString &chatId, const QString &displayName) const
+{
+    const int size = 32;
+    QPixmap source("cache_profiles/" + chatId + ".png");
+
+    if (source.isNull()) {
+        // Фолбэк: цветной кружок с первой буквой имени. Цвет берём из hash от
+        // chatId — стабильно одинаковый для одного и того же чата при каждой
+        // перерисовке, но разный между разными чатами.
+        QPixmap placeholder(size, size);
+        placeholder.fill(Qt::transparent);
+
+        QPainter painter(&placeholder);
+        painter.setRenderHint(QPainter::Antialiasing);
+
+        QString seed = chatId.isEmpty() ? displayName : chatId;
+        int hue = static_cast<int>(qHash(seed) % 360);
+        QColor bgColor = QColor::fromHsv(hue, 130, 200);
+
+        painter.setBrush(bgColor);
+        painter.setPen(Qt::NoPen);
+        painter.drawEllipse(0, 0, size, size);
+
+        QString trimmedName = displayName.trimmed();
+        QString letter = trimmedName.isEmpty() ? "?" : trimmedName.left(1).toUpper();
+        QFont font = painter.font();
+        font.setBold(true);
+        font.setPixelSize(size / 2);
+        painter.setFont(font);
+        painter.setPen(Qt::white);
+        painter.drawText(placeholder.rect(), Qt::AlignCenter, letter);
+
+        return QIcon(placeholder);
+    }
+
+    QPixmap rounded(size, size);
+    rounded.fill(Qt::transparent);
+    QPainter painter(&rounded);
+    painter.setRenderHint(QPainter::Antialiasing);
+    QPainterPath clip;
+    clip.addEllipse(0, 0, size, size);
+    painter.setClipPath(clip);
+    painter.drawPixmap(0, 0, size, size, source.scaled(size, size, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation));
+
+    return QIcon(rounded);
 }
 
 //создание чата по пкм
@@ -560,6 +630,7 @@ void MainWindow::showPeerContextMenu(const QPoint &pos)
             chatItem->setData(Qt::UserRole, uidStr);
             chatItem->setData(Qt::UserRole + 1, name);
             chatItem->setData(Qt::UserRole + 2, 0);
+            chatItem->setIcon(circularAvatarIcon(uidStr, name));
             applyChatStyle(chatItem, uidStr); // учтёт закрепление (если есть)
             ui->chatsList->addItem(chatItem);
             storageManager->saveChatToFile(uidStr);

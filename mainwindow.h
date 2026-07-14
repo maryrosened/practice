@@ -6,8 +6,13 @@
 #include <QMessageBox>
 #include <QListWidgetItem>
 #include <QMap>
+#include <QHash>
 #include <QUuid>
 #include <QMenu>
+#include <QIcon>
+#include <QPixmap>
+#include <QPainter>
+#include <QPainterPath>
 
 #include "profiledialog.h"
 #include "createchat.h"
@@ -48,6 +53,12 @@ private:
     // Вспомогательные интерфейсные методы
     void appendToLog(const QString &sender, const QString &message, const QString &avatarPathOrName);
     void applyChatStyle(QListWidgetItem *item, const QString &chatId);
+
+    // Круглая иконка для чата: если есть кэшированная аватарка — берём её;
+    // если нет (группы/беседы/друг ещё без фото) — рисуем цветной кружок с
+    // первой буквой названия, цвет стабильно зависит от chatId (как в
+    // Telegram/WhatsApp), чтобы разные чаты визуально не сливались.
+    QIcon circularAvatarIcon(const QString &chatId, const QString &displayName) const;
 
 private:
     Ui::MainWindow *ui;

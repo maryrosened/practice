@@ -17,9 +17,9 @@
    <widget class="QPushButton" name="addContacts">
     <property name="geometry">
      <rect>
-      <x>430</x>
+      <x>400</x>
       <y>20</y>
-      <width>121</width>
+      <width>151</width>
       <height>41</height>
      </rect>
     </property>
@@ -43,9 +43,9 @@
    <widget class="QPushButton" name="sendMessage">
     <property name="geometry">
      <rect>
-      <x>470</x>
+      <x>460</x>
       <y>680</y>
-      <width>81</width>
+      <width>91</width>
       <height>41</height>
      </rect>
     </property>

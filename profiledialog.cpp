@@ -8,8 +8,7 @@ ProfileDialog::ProfileDialog(QWidget *parent)
 {
     ui->setupUi(this);
 
-    // УБРАЛИ из конструктора вызов storageManager!
-    // Теперь окно не читает файлы само при старте.
+    setWindowTitle("Мой профиль");
 
     // Автоматически выводим аватарку, ЕСЛИ она уже была сохранена ранее
     QPixmap pixmap;

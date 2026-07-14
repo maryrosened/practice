@@ -1,0 +1,78 @@
+/* Базовые цвета Telegram Desktop (тёмная тема) */
+QWidget {
+    background-color: #17212B;   /* основной фон */
+    color: #E1E3E6;              /* основной текст */
+}
+
+QListView, QListWidget {
+    background-color: #17212B;
+    border: none;
+	outline: 0;
+    color: #E1E3E6;
+}
+
+QListView::item:selected, QListWidget::item:selected {
+    background-color: #2B5278;   /* акцентный синий выделения — фирменный ТГ-цвет */
+    border-radius: 6px;
+    color: #fff;
+}
+
+QListView::item:hover, QListWidget::item:hover {
+    background-color: #1F2C38;
+}
+
+QLineEdit, QTextEdit {
+    background-color: #242F3D;
+    border: 1px solid #2B5278;
+    border-radius: 8px;
+    padding: 6px;
+    color: #E1E3E6;
+}
+
+QPushButton {
+    background-color: #2B5278;
+    color: #fff;
+    border: none;
+    border-radius: 8px;
+    padding: 6px 14px;
+}
+
+QPushButton:hover {
+    background-color: #3A6A98;
+}
+
+QPushButton:pressed {
+    background-color: #234563;
+}
+
+QTabWidget::pane {
+    background-color: #17212B;
+    border: none;
+}
+
+QTabBar::tab {
+    background-color: #17212B;
+    color: #8B98A5;
+    padding: 8px 16px;
+    border: none;
+}
+
+QTabBar::tab:selected {
+    color: #fff;
+    border-bottom: 2px solid #2B5278;
+}
+
+QScrollBar:vertical {
+    background-color: #17212B;
+    width: 8px;
+}
+
+QScrollBar::handle:vertical {
+    background-color: #2B5278;
+    border-radius: 4px;
+    min-height: 20px;
+}
+
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
+    height: 0px;
+}

@@ -7,6 +7,8 @@ CreateChat::CreateChat(QWidget *parent)
 {
     ui->setupUi(this);
 
+    setWindowTitle("Создание беседы");
+
     // НАСТРОЙКА: Включаем режим множественного выбора кликом
     ui->party_listWidget->setSelectionMode(QAbstractItemView::MultiSelection);
 }
