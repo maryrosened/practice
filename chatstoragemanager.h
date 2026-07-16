@@ -57,6 +57,14 @@ public:
     //удаление чатов
     bool removeChat(const QString &chatId);
 
+    //ключи шифрования
+    bool saveSessionKey(const QString &chatId, const QByteArray &key);
+    QByteArray getSessionKey(const QString &chatId);
+
+    //постоянные ключи
+    bool saveKxKeyPair(const QByteArray &pub, const QByteArray &priv);
+    bool loadKxKeyPair(QByteArray &pub, QByteArray &priv);
+
 private:
     DatabaseManager *dbManager;
 

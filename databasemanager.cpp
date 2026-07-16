@@ -89,6 +89,16 @@ bool DatabaseManager::createTables()
         "about_me TEXT)"
         );
 
+    //таблица для ключей
+    query.exec("CREATE TABLE IF NOT EXISTS session_keys ("
+               "chat_id TEXT PRIMARY KEY,"
+               "key_data BLOB NOT NULL)");
+
+    //постоянная пара ключей
+    query.exec("CREATE TABLE IF NOT EXISTS kx_identity ("
+               "id INTEGER PRIMARY KEY CHECK (id=1),"
+               "pub_key BLOB, priv_key BLOB)");
+
     // Индексы для ускорения
     ok &= query.exec("CREATE INDEX IF NOT EXISTS idx_messages_chat_id ON messages(chat_id)");
     ok &= query.exec("CREATE INDEX IF NOT EXISTS idx_messages_timestamp ON messages(timestamp)");
@@ -386,6 +396,49 @@ bool DatabaseManager::isChatPinned(const QString &chatId)
     query.bindValue(":id", chatId);
     if (query.exec() && query.next()) {
         return query.value(0).toInt() == 1;
+    }
+    return false;
+}
+
+//работа с ключами
+bool DatabaseManager::saveSessionKey(const QString &chatId, const QByteArray &key)
+{
+    QSqlQuery query(db);
+    query.prepare("INSERT OR REPLACE INTO session_keys (chat_id, key_data) VALUES (:id, :key)");
+    query.bindValue(":id", chatId);
+    query.bindValue(":key", key);
+    return query.exec();
+}
+
+QByteArray DatabaseManager::getSessionKey(const QString &chatId)
+{
+    QSqlQuery query(db);
+    query.prepare("SELECT key_data FROM session_keys WHERE chat_id = :id");
+    query.bindValue(":id", chatId);
+    if (query.exec() && query.next()) {
+        return query.value(0).toByteArray();
+    }
+    return QByteArray();
+}
+
+//постоянные ключи
+bool DatabaseManager::saveKxKeyPair(const QByteArray &pub, const QByteArray &priv)
+{
+    QSqlQuery query(db);
+    query.prepare("INSERT OR REPLACE INTO kx_identity (id, pub_key, priv_key) VALUES (1, :pub, :priv)");
+    query.bindValue(":pub", pub);
+    query.bindValue(":priv", priv);
+    return query.exec();
+}
+
+bool DatabaseManager::loadKxKeyPair(QByteArray &pub, QByteArray &priv)
+{
+    QSqlQuery query(db);
+    query.exec("SELECT pub_key, priv_key FROM kx_identity WHERE id=1");
+    if (query.next()) {
+        pub = query.value(0).toByteArray();
+        priv = query.value(1).toByteArray();
+        return !pub.isEmpty() && !priv.isEmpty();
     }
     return false;
 }

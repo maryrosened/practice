@@ -18,6 +18,8 @@
 #include <QDir>
 
 #include "chatstoragemanager.h"
+#include "keyexchange.h"
+#include "kuznyechikwrapper.h"
 
 class ChatNetworkManager : public QObject
 {
@@ -36,6 +38,7 @@ public:
     void broadcastMyProfile();
     void requestProfileFromPeer(const QString &peerName);
     void setStorageManager(ChatStorageManager *manager);
+    void sendMyPubKeyToPeer(QTcpSocket *socket);
 
 signals:
     // Сигналы для связи с UI (MainWindow будет их ловить)
@@ -70,24 +73,20 @@ private:
     QList<QTcpSocket*> authenticatedPeers;
     QList<QHostAddress> realBroadcastAddresses;
 
-    // ВАЖНО (известное ограничение): буфер офлайн-сообщений ключуется по НИКУ,
-    // а не по UID пользователя. Если адресат сменит ник, пока не в сети,
-    // отложенные сообщения для него "потеряются". Полноценное решение — завести
-    // сквозной UID-ключ и в chats.txt/contacts.txt, а не только в сети; это
-    // отдельный рефакторинг схемы хранения, выходящий за рамки текущей правки.
     QMap<QString, QStringList> offlineBuffer;
 
-    // Список ID уже обработанных сообщений (реальный messageUniqueId из пакета,
-    // не UID отправителя) — защита от повторной обработки одного и того же
-    // сообщения, если оно почему-то придёт дважды.
     QList<QByteArray> processedMsgIds;
 
-    // Данные нашего пользователя (нужны для формирования пакетов)
+    // Данные пользователя (нужны для формирования пакетов)
     QString myNickname;
     QByteArray localUniqueId;
 
+    //генерация ключей (для 2)
+    QByteArray myKxPub;
+    QByteArray myKxPriv;
+
     // Константы конфигурации сети
-    static const qint32 broadcastInterval = 4000;
+    static const qint32 broadcastInterval = 2000;
     static const unsigned broadcastPort = 52670;
     static const unsigned fixedTcpPort = 52670;
 

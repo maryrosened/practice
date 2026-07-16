@@ -3,10 +3,7 @@
 ChatNetworkManager::ChatNetworkManager(QObject *parent)
     : QObject{parent}
 {
-    // Сокеты и таймеры создаются один раз, в startNetwork() — не здесь.
-    // Раньше они создавались и тут, и там: startNetwork() перезаписывал
-    // указатели заново, а первый набор объектов (в т.ч. уже слушающий
-    // TcpServer) оставался висеть в памяти до удаления менеджера.
+
 }
 
 ChatNetworkManager::~ChatNetworkManager()
@@ -24,13 +21,19 @@ ChatNetworkManager::~ChatNetworkManager()
         }
     }
     authenticatedPeers.clear();
-    qDebug() << "🔌 СЕТЬ: Менеджер сети успешно уничтожен, все порты освобождены.";
+    qDebug() << " СЕТЬ: Менеджер сети успешно уничтожен, все порты освобождены.";
 }
 
 void ChatNetworkManager::startNetwork(const QString &nickname, const QByteArray &uid)
 {
     myNickname = nickname;
     localUniqueId = uid;
+
+    //если ключей еще нет - генерируем
+    if (!storageManager || !storageManager->loadKxKeyPair(myKxPub, myKxPriv)) {
+        KeyExchange::generateKeyPair(myKxPub, myKxPriv);
+        if (storageManager) storageManager->saveKxKeyPair(myKxPub, myKxPriv);
+    }
 
     TcpServer = new QTcpServer(this);
     udpRadarSocket = new QUdpSocket(this);
@@ -47,10 +50,6 @@ void ChatNetworkManager::startNetwork(const QString &nickname, const QByteArray 
 
     updateNetworkAddresses();
 
-    // Обычно TCP-сервер просто слушает fixedTcpPort. Единственное исключение —
-    // ручной локальный тест: если запустить два экземпляра приложения на одной
-    // машине, оба захотят один и тот же порт. debugFirstInstanceNickname ниже —
-    // явный переключатель для такого теста; в обычной сети он не участвует.
     // Пытаемся занять стандартный порт. Если занят — ОС выделит любой свободный.
     if (!TcpServer->listen(QHostAddress::AnyIPv4, fixedTcpPort)) {
         TcpServer->listen(QHostAddress::AnyIPv4, 0);
@@ -63,7 +62,7 @@ void ChatNetworkManager::startNetwork(const QString &nickname, const QByteArray 
     }
 
     broadcastTimer->start();
-    cleanupTimer->start(4000); // раз в 4 секунды проверяем, кто ушёл из сети
+    cleanupTimer->start(500); // раз в 1 секунды проверяем, кто ушёл из сети
 
     emit systemLogMessage(QString::fromUtf8("Система"),
                           QString::fromUtf8("Чат автоматически запущен. Ищем собеседников..."));
@@ -129,9 +128,23 @@ void ChatNetworkManager::sendMessage(const QString &chatId, const QString &messa
         }
     } else {
         // Личный чат: chatId — это UID собеседника
-        QString packetText = QString("%1;ЛИЧНО;%2;%3;%4;%5\n")
-                                 .arg(senderName, chatId, msgId, senderIdStr, message);
+        QByteArray sessionKey = storageManager ? storageManager->getSessionKey(chatId) : QByteArray();
+        QString msgType = "ЛИЧНО";
+        QString outgoingMessage = message;
+
+        if (sessionKey.size() == KuznyechikWrapper::KEY_LENGTH) {
+            QByteArray iv = KuznyechikWrapper::randomIv();
+            QByteArray encrypted = KuznyechikWrapper::encrypt(message.toUtf8(), sessionKey, iv);
+            outgoingMessage = QString::fromLatin1((iv + encrypted).toBase64());
+            msgType = "ЛИЧНО_ENC";
+
+            qDebug() << "КРИПТО: сообщение зашифровано, тип пакета:" << msgType;
+        }
+
+        QString packetText = QString("%1;%2;%3;%4;%5;%6\n")
+                                 .arg(senderName, msgType, chatId, msgId, senderIdStr, outgoingMessage);
         QByteArray packetData = packetText.toUtf8();
+        qDebug() << "СЫРОЙ ПАКЕТ В СЕТЬ:" << packetData;
         bool found = false;
         for (QTcpSocket *socket : authenticatedPeers) {
             if (socket && socket->property("peerId").toByteArray() == chatId.toUtf8()) {
@@ -162,6 +175,7 @@ void ChatNetworkManager::onNewTcpConnection()
         authenticatedPeers.append(incomingSocket);
 
         sendMyProfileToPeer(incomingSocket);
+        sendMyPubKeyToPeer(incomingSocket);
 
         emit systemLogMessage(QString::fromUtf8("Система"),
                               QString::fromUtf8("Установлен новый надежный TCP-канал связи."));
@@ -252,6 +266,21 @@ void ChatNetworkManager::onTcpReadyRead()
             continue;
         }
 
+        //криптографический ключ
+        if (chatType == "PUBKEY") {
+            if (parts.size() < 4) continue;
+            QByteArray peerId = parts[2].trimmed().toUtf8();
+            QByteArray theirPub = QByteArray::fromBase64(parts[3].trimmed().toUtf8());
+
+            bool iAmInitiator = localUniqueId < peerId; // то же правило, что и для TCP-инициатора
+            QByteArray sharedKey = KeyExchange::deriveSharedKey(myKxPriv, myKxPub, theirPub, iAmInitiator);
+            if (!sharedKey.isEmpty() && storageManager) {
+                storageManager->saveSessionKey(QString::fromUtf8(peerId), sharedKey);
+                qDebug() << "КРИПТО: согласован ключ с" << senderName;
+            }
+            continue;
+        }
+
         // Раскладка пакета сообщения: sender;TYPE;target;msgId;senderId;message
         // message — всегда "хвост" (parts.mid(5)), поэтому индексы 0..4 не съезжают,
         // даже если бы message содержал ';' (хотя UI это уже не даёт ввести).
@@ -278,9 +307,7 @@ void ChatNetworkManager::onTcpReadyRead()
         QString finalChatKey;
         QString logSender;
 
-        // ====================================================================
-        // ВОССТАНОВЛЕННАЯ ЛОГИКА РАСПРЕДЕЛЕНИЯ КЛЮЧЕЙ И ОТПРАВКИ СИГНАЛА В UI
-        // ====================================================================
+        //  ЛОГИКА РАСПРЕДЕЛЕНИЯ КЛЮЧЕЙ И ОТПРАВКИ СИГНАЛА В UI
 
         // 1. Если пришло сообщение из созданной беседы
         if (chatType == "БЕСЕДА") {
@@ -305,15 +332,30 @@ void ChatNetworkManager::onTcpReadyRead()
             finalChatKey = QStringLiteral("Группа");
             logSender = senderName + QStringLiteral(" [Группа]");
         }
-        // 3. Личное сообщение (ЛИЧНО)
+        // 3. Личное сообщение (ЛИЧНО или ЛИЧНО_ENC)
         else {
-            finalChatKey = QString::fromUtf8(msgSenderId); // Ключ чата — UID написавшего
+            if (chatType == "ЛИЧНО_ENC") {
+
+                QByteArray sessionKey = storageManager ? storageManager->getSessionKey(QString::fromUtf8(msgSenderId)) : QByteArray();
+                QByteArray raw = QByteArray::fromBase64(messageText.toUtf8());
+                if (sessionKey.size() == KuznyechikWrapper::KEY_LENGTH && raw.size() > KuznyechikWrapper::IV_LENGTH) {
+                    QByteArray iv = raw.left(KuznyechikWrapper::IV_LENGTH);
+                    QByteArray ciphertext = raw.mid(KuznyechikWrapper::IV_LENGTH);
+                    messageText = QString::fromUtf8(KuznyechikWrapper::decrypt(ciphertext, sessionKey, iv));
+
+                    qDebug() << "КРИПТО: сообщение расшифровано:" << messageText;
+
+                } else {
+                    messageText = QString::fromUtf8("[не удалось расшифровать сообщение — нет ключа]");
+                }
+            }
+            finalChatKey = QString::fromUtf8(msgSenderId);
             logSender = senderName + QStringLiteral(" [Лично]");
         }
 
         qDebug() << "ПРИЁМ: обработан пакет типа" << chatType << "от" << senderName << "текст:" << messageText;
 
-        // ВАЖНО: Выстреливаем сигналом наружу, чтобы MainWindow вывел сообщение на экран!
+        // Отправляем сигнал наружу, чтобы MainWindow вывел сообщение на экран!
         emit messageReceived(finalChatKey, logSender, messageText, QString::fromUtf8(msgUniqueId));
         qDebug() << "ПРИЁМ: сигнал messageReceived отправлен, ключ:" << finalChatKey;
         // ====================================================================
@@ -435,12 +477,6 @@ void ChatNetworkManager::readRadarSignal()
                 }
             }
 
-            // ВАЖНО: оба пира одновременно видят UDP-пинг друг друга и раньше
-            // оба пытались открыть TCP-соединение навстречу — получалось два
-            // (а то и больше) соединения на одну пару людей, они конфликтовали,
-            // часть рвалась, и это давало бесконечный спам connect/disconnect.
-            // Договариваемся детерминированно: подключается только тот, у кого
-            // UID меньше — тогда соединение открывается ровно один раз.
             bool weShouldInitiate = localUniqueId < peerId;
 
             if (!alreadyConnected && peerTcpPort > 0 && weShouldInitiate) {
@@ -456,6 +492,7 @@ void ChatNetworkManager::readRadarSignal()
                     newClientSocket->write(helloPacket.toUtf8());
 
                     sendMyProfileToPeer(newClientSocket);
+                    sendMyPubKeyToPeer(newClientSocket);
 
                     // === ДОБАВЛЯЕМ ОНЛАЙН-СТАТУС ===
                     if (!onlinePeers.contains(peerId)) {
@@ -600,4 +637,13 @@ void ChatNetworkManager::requestProfileFromPeer(const QString &peerUid)
 void ChatNetworkManager::setStorageManager(ChatStorageManager *manager)
 {
     storageManager = manager;
+}
+
+//метод отправки публичного ключа
+void ChatNetworkManager::sendMyPubKeyToPeer(QTcpSocket *socket)
+{
+    if (!socket || socket->state() != QAbstractSocket::ConnectedState) return;
+    QString packetText = QString("%1;PUBKEY;%2;%3\n")
+                             .arg(myNickname, QString::fromUtf8(localUniqueId), QString::fromUtf8(myKxPub.toBase64()));
+    socket->write(packetText.toUtf8());
 }

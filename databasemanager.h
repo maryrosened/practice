@@ -56,6 +56,14 @@ public:
     bool setChatPinned(const QString &chatId, bool pinned);
     bool isChatPinned(const QString &chatId);
 
+    // Ключи сессий (по chatId — UID собеседника)
+    bool saveSessionKey(const QString &chatId, const QByteArray &key);
+    QByteArray getSessionKey(const QString &chatId); // пустой массив, если ключа ещё нет
+
+    //постоянные ключи
+    bool saveKxKeyPair(const QByteArray &pub, const QByteArray &priv);
+    bool loadKxKeyPair(QByteArray &pub, QByteArray &priv); // false, если ещё не сохранена
+
 private:
     QSqlDatabase db;
     bool createTables();

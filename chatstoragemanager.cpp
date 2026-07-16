@@ -168,3 +168,24 @@ bool ChatStorageManager::removeChat(const QString &chatId)
 {
     return dbManager->removeChat(chatId);
 }
+
+//ключи шифрования
+bool ChatStorageManager::saveSessionKey(const QString &chatId, const QByteArray &key)
+{
+    return dbManager->saveSessionKey(chatId, key);
+}
+
+QByteArray ChatStorageManager::getSessionKey(const QString &chatId)
+{
+    return dbManager->getSessionKey(chatId);
+}
+
+//постоянные ключи
+bool ChatStorageManager::saveKxKeyPair(const QByteArray &pub, const QByteArray &priv)
+{
+    return dbManager->saveKxKeyPair(pub, priv);
+}
+bool ChatStorageManager::loadKxKeyPair(QByteArray &pub, QByteArray &priv)
+{
+    return dbManager->loadKxKeyPair(pub, priv);
+}

@@ -2,9 +2,15 @@
 #include <QApplication>
 #include <QTextCodec>
 #include <QFile>
+#include <sodium.h>
+#include "keyexchange.h"
+#include "encryptor/mycrypto.hpp"
+#include "encryptor/Kuznyechik.hpp"
+#include "kuznyechikwrapper.h"
 
 int main(int argc, char *argv[])
 {
+
     QApplication a(argc, argv);
 
     QFile styleFile(":/style.qss");   // двоеточие = "искать в ресурсах", а не на диске

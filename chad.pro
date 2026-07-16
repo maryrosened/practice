@@ -11,6 +11,8 @@ SOURCES += \
     chatstoragemanager.cpp \
     createchat.cpp \
     databasemanager.cpp \
+    encryptor/Kuznyechik.cpp \
+    encryptor/mycrypto.cpp \
     friendprofile.cpp \
     indicatormanager.cpp \
     main.cpp \
@@ -22,8 +24,13 @@ HEADERS += \
     chatstoragemanager.h \
     createchat.h \
     databasemanager.h \
+    encryptor/Kuznyechik.hpp \
+    encryptor/modes.hpp \
+    encryptor/mycrypto.hpp \
     friendprofile.h \
     indicatormanager.h \
+    keyexchange.h \
+    kuznyechikwrapper.h \
     mainwindow.h \
     profiledialog.h \
     protocolutils.h
@@ -44,4 +51,8 @@ QT += sql
 RESOURCES += \
     style.qrc
 
-DISTFILES +=
+DISTFILES += \
+    encryptor/test.txt
+
+INCLUDEPATH += $$PWD/libsodium
+LIBS += -L$$PWD/libsodium -lsodium
