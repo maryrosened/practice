@@ -69,6 +69,24 @@ MainWindow::MainWindow(QWidget *parent)
     networkManager = new ChatNetworkManager(this);
     networkManager->setStorageManager(storageManager);
 
+    //для отправления участников чата
+    connect(networkManager, &ChatNetworkManager::groupInviteReceived,
+            this, [this](const QString &chatId, const QStringList &members) {
+                // Проверяем, нет ли уже такого чата в списке
+                for (int i = 0; i < ui->chatsList->count(); ++i) {
+                    if (ui->chatsList->item(i)->data(Qt::UserRole).toString() == chatId)
+                        return;
+                }
+                // Создаём элемент списка
+                QListWidgetItem *item = new QListWidgetItem(chatId);
+                item->setData(Qt::UserRole, chatId);
+                item->setData(Qt::UserRole + 1, chatId);
+                item->setData(Qt::UserRole + 2, 1); // тип 1 – группа
+                item->setIcon(circularAvatarIcon(chatId, chatId));
+                applyChatStyle(item, chatId);
+                ui->chatsList->addItem(item);
+            });
+
     // получаем системные логи и пишем их на экран (в чат)
     connect(networkManager, &ChatNetworkManager::systemLogMessage, this, [this](const QString &sender, const QString &message) {
         appendToLog(sender, message, "");
@@ -411,6 +429,20 @@ void MainWindow::on_chat_pushButton_clicked()
         }
 
         storageManager->saveGroupChatToFile(newChatName, memberUids);
+        // Отправляем приглашение всем участникам (кроме себя)
+        QStringList allUids = memberUids;
+        if (!allUids.contains(QString::fromUtf8(localUniqueId)))
+            allUids.append(QString::fromUtf8(localUniqueId));
+        QString invitePacket = QString("%1;GROUP_INVITE;%2;%3\n")
+                                   .arg(myNickname)
+                                   .arg(newChatName)
+                                   .arg(allUids.join(','));
+        for (const QString &uid : allUids) {
+            if (uid != QString::fromUtf8(localUniqueId)) {
+                networkManager->sendRawPacket(uid, invitePacket);
+            }
+        }
+
         // Добавляем в UI
         QListWidgetItem *item = new QListWidgetItem(newChatName);
         item->setData(Qt::UserRole, newChatName);

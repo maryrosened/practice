@@ -64,6 +64,10 @@ public:
     bool saveKxKeyPair(const QByteArray &pub, const QByteArray &priv);
     bool loadKxKeyPair(QByteArray &pub, QByteArray &priv); // false, если ещё не сохранена
 
+    //групповые ключи
+    bool saveGroupKey(const QString &chatId, const QByteArray &key);
+    QByteArray loadGroupKey(const QString &chatId);
+
 private:
     QSqlDatabase db;
     bool createTables();

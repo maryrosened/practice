@@ -62,7 +62,7 @@ void ChatNetworkManager::startNetwork(const QString &nickname, const QByteArray 
     }
 
     broadcastTimer->start();
-    cleanupTimer->start(500); // раз в 1 секунды проверяем, кто ушёл из сети
+    cleanupTimer->start(500); // раз в 0.5 секунды проверяем, кто ушёл из сети
 
     emit systemLogMessage(QString::fromUtf8("Система"),
                           QString::fromUtf8("Чат автоматически запущен. Ищем собеседников..."));
@@ -85,30 +85,80 @@ void ChatNetworkManager::sendMessage(const QString &chatId, const QString &messa
     QString msgId = senderIdStr + "_" + QDateTime::currentDateTime().toString("yyyyMMddhhmmsszzz");
 
     if (isGroup) {
-        // Беседа: формируем пакет с chatId (название) и списком UID участников
-        QString membersStr = memberUids.join(",");
-        QString targetWithMembers = chatId + ":" + membersStr; // chatId — название группы
-        QString packetText = QString("%1;БЕСЕДА;%2;%3;%4;%5\n")
-                                 .arg(senderName, targetWithMembers, msgId, senderIdStr, message);
-        QByteArray packetData = packetText.toUtf8();
-
-        QSet<QString> delivered;
-        for (QTcpSocket *socket : authenticatedPeers) {
-            if (socket && socket->state() == QAbstractSocket::ConnectedState) {
-                QByteArray peerId = socket->property("peerId").toByteArray();
-                QString peerIdStr = QString::fromUtf8(peerId);
-                if (memberUids.contains(peerIdStr)) {
-                    socket->write(packetData);
-                    delivered.insert(peerIdStr);
+        // 1. Групповой ключ
+        QByteArray groupKey = groupKeys.value(chatId);
+        if (groupKey.isEmpty()) {
+            if (storageManager) {
+                groupKey = storageManager->loadGroupKey(chatId);
+                if (!groupKey.isEmpty()) {
+                    groupKeys[chatId] = groupKey;
+                    qDebug() << "СЕТЬ: групповой ключ для" << chatId << "загружен из БД";
                 }
             }
         }
+        if (groupKey.isEmpty()) {
+            groupKey = generateGroupKey();
+            groupKeys[chatId] = groupKey;
+            if (storageManager) {
+                storageManager->saveGroupKey(chatId, groupKey);
+            }
+            qDebug() << "СЕТЬ: сгенерирован новый групповой ключ для" << chatId;
+
+            // Рассылаем ключ всем участникам (кроме себя) – через имеющиеся соединения
+            QString myUidStr = QString::fromUtf8(localUniqueId);
+            for (QTcpSocket *socket : authenticatedPeers) {
+                if (!socket || socket->state() != QAbstractSocket::ConnectedState) continue;
+                QByteArray peerId = socket->property("peerId").toByteArray();
+                QString peerIdStr = QString::fromUtf8(peerId);
+                if (memberUids.contains(peerIdStr) && peerIdStr != myUidStr) {
+                    sendGroupKeyToPeer(peerIdStr, chatId, groupKey);
+                }
+            }
+        }
+
+        // 2. Шифруем сообщение
+        QByteArray iv = KuznyechikWrapper::randomIv();
+        QByteArray encryptedMsg = KuznyechikWrapper::encrypt(message.toUtf8(), groupKey, iv);
+        QString encryptedMsgBase64 = QString::fromLatin1((iv + encryptedMsg).toBase64());
+
+        QString packetText = QString("%1;GROUP_MSG_ENC;%2;%3;%4;%5\n")
+                                 .arg(senderName)
+                                 .arg(chatId)
+                                 .arg(msgId)
+                                 .arg(senderIdStr)
+                                 .arg(encryptedMsgBase64);
+
+        // 3. Отправляем всем участникам, с кем есть соединение (как в старой версии)
+        QSet<QString> delivered;
+        for (QTcpSocket *socket : authenticatedPeers) {
+            if (!socket || socket->state() != QAbstractSocket::ConnectedState) continue;
+            QByteArray peerId = socket->property("peerId").toByteArray();
+            QString peerIdStr = QString::fromUtf8(peerId);
+            if (memberUids.contains(peerIdStr)) {
+                socket->write(packetText.toUtf8());
+                delivered.insert(peerIdStr);
+            }
+        }
+
+        // 4. Для недоставленных – в офлайн-буфер
         QString myUidStr = QString::fromUtf8(localUniqueId);
         for (const QString &memberUid : memberUids) {
             if (memberUid != myUidStr && !delivered.contains(memberUid)) {
                 offlineBuffer[memberUid].append(packetText);
             }
         }
+
+        qDebug() << "=== ОТПРАВКА В БЕСЕДУ ===";
+        qDebug() << "chatId:" << chatId << "участники:" << memberUids;
+        qDebug() << "есть ли ключ в кэше?" << groupKeys.contains(chatId);
+        if (storageManager) {
+            qDebug() << "есть ли ключ в БД?" << !storageManager->loadGroupKey(chatId).isEmpty();
+        } else {
+            qDebug() << "есть ли ключ в БД? нет менеджера";
+        }
+
+        return;
+
     } else if (chatId == "Группа" || chatId == "Grup") {
         // Общий чат
 
@@ -278,6 +328,97 @@ void ChatNetworkManager::onTcpReadyRead()
                 storageManager->saveSessionKey(QString::fromUtf8(peerId), sharedKey);
                 qDebug() << "КРИПТО: согласован ключ с" << senderName;
             }
+            continue;
+        }
+
+        //обработка участников чата
+        if (chatType == "GROUP_INVITE") {
+            if (parts.size() < 4) continue;
+            QString chatId = parts[2].trimmed();
+            QStringList memberUids = parts[3].split(',', Qt::SkipEmptyParts);
+            // Сохраняем группу в БД
+            if (storageManager) {
+                storageManager->saveGroupChatToFile(chatId, memberUids);
+            }
+            // Уведомляем UI о новом чате
+            emit groupInviteReceived(chatId, memberUids);
+            continue;
+        }
+
+        // Обработка группового ключа
+        if (chatType == "GROUP_KEY") {
+            // Формат: sender;GROUP_KEY;chatId;msgId;senderId;encryptedKeyBase64
+            if (parts.size() < 6) continue;
+            QString chatId = parts[2].trimmed();
+            QByteArray msgId = parts[3].trimmed().toUtf8();
+            QByteArray senderId = parts[4].trimmed().toUtf8();
+            QString encryptedKeyBase64 = parts[5].trimmed();
+
+            // Получаем попарный ключ с этим отправителем
+            QByteArray peerKey = storageManager ? storageManager->getSessionKey(QString::fromUtf8(senderId)) : QByteArray();
+            if (peerKey.isEmpty()) {
+                qWarning() << "Нет попарного ключа для" << senderName << ", не могу расшифровать групповой ключ";
+                continue;
+            }
+
+            QByteArray raw = QByteArray::fromBase64(encryptedKeyBase64.toUtf8());
+            if (raw.size() < KuznyechikWrapper::IV_LENGTH) continue;
+            QByteArray iv = raw.left(KuznyechikWrapper::IV_LENGTH);
+            QByteArray ciphertext = raw.mid(KuznyechikWrapper::IV_LENGTH);
+            QByteArray groupKey = KuznyechikWrapper::decrypt(ciphertext, peerKey, iv);
+
+            if (!groupKey.isEmpty()) {
+                groupKeys[chatId] = groupKey;
+                if (storageManager) {
+                    storageManager->saveGroupKey(chatId, groupKey);
+                }
+                qDebug() << "КРИПТО: получен групповой ключ для беседы" << chatId << "от" << senderName;
+            } else {
+                qWarning() << "Не удалось расшифровать групповой ключ от" << senderName;
+            }
+            continue;
+        }
+
+        // Обработка зашифрованного сообщения в беседе
+        if (chatType == "GROUP_MSG_ENC") {
+            if (parts.size() < 6) continue;
+            QString chatId = parts[2].trimmed();
+            QByteArray msgUniqueId = parts[3].trimmed().toUtf8();
+            QByteArray msgSenderId = parts[4].trimmed().toUtf8();
+            QString encryptedMsgBase64 = parts[5].trimmed();
+
+            // Проверяем, есть ли ключ для этой беседы
+            QByteArray groupKey = groupKeys.value(chatId);
+            if (groupKey.isEmpty()) {
+                // Попробуем загрузить из БД
+                if (storageManager) {
+                    groupKey = storageManager->loadGroupKey(chatId);
+                    if (!groupKey.isEmpty()) {
+                        groupKeys[chatId] = groupKey;
+                    }
+                }
+            }
+
+            if (groupKey.isEmpty()) {
+                qWarning() << "Нет группового ключа для" << chatId << ", сообщение не расшифровано";
+                // Можно сохранить в буфер для последующей обработки (но для простоты пропускаем)
+                continue;
+            }
+
+            QByteArray raw = QByteArray::fromBase64(encryptedMsgBase64.toUtf8());
+            if (raw.size() < KuznyechikWrapper::IV_LENGTH) continue;
+            QByteArray iv = raw.left(KuznyechikWrapper::IV_LENGTH);
+            QByteArray ciphertext = raw.mid(KuznyechikWrapper::IV_LENGTH);
+            QString decryptedText = QString::fromUtf8(KuznyechikWrapper::decrypt(ciphertext, groupKey, iv));
+
+            // Сохраняем информацию об отправителе
+            senderSocket->setProperty("peerName", senderName);
+            senderSocket->setProperty("peerId", msgSenderId);
+
+            // Формируем сигнал для UI
+            QString finalChatKey = chatId;
+            QString logSender = senderName + QStringLiteral(" [Беседа]");
+            emit messageReceived(finalChatKey, logSender, decryptedText, QString::fromUtf8(msgUniqueId));
             continue;
         }
 
@@ -646,4 +787,59 @@ void ChatNetworkManager::sendMyPubKeyToPeer(QTcpSocket *socket)
     QString packetText = QString("%1;PUBKEY;%2;%3\n")
                              .arg(myNickname, QString::fromUtf8(localUniqueId), QString::fromUtf8(myKxPub.toBase64()));
     socket->write(packetText.toUtf8());
+}
+
+// Генерация случайного 32-байтового ключа для группы
+QByteArray ChatNetworkManager::generateGroupKey()
+{
+    QByteArray key(32, 0);
+    for (int i = 0; i < 32; ++i) {
+        key[i] = static_cast<char>(QRandomGenerator::global()->bounded(256));
+    }
+    return key;
+}
+
+// Отправить пакет конкретному участнику (если онлайн – в сокет, иначе в офлайн-буфер)
+void ChatNetworkManager::sendPacketToPeer(const QString &peerUid, const QString &packetText)
+{
+    bool sent = false;
+    for (QTcpSocket *socket : authenticatedPeers) {
+        if (socket->property("peerId").toByteArray() == peerUid.toUtf8()) {
+            if (socket->state() == QAbstractSocket::ConnectedState) {
+                socket->write(packetText.toUtf8());
+                sent = true;
+                break;
+            }
+        }
+    }
+    if (!sent) {
+        offlineBuffer[peerUid].append(packetText);
+        qDebug() << "СЕТЬ: пакет для" << peerUid << "положен в офлайн-буфер";
+    }
+}
+
+// Отправить групповой ключ конкретному участнику, зашифровав его попарным ключом
+void ChatNetworkManager::sendGroupKeyToPeer(const QString &peerUid, const QString &chatId, const QByteArray &groupKey)
+{
+    // Получаем попарный ключ с этим участником
+    QByteArray peerKey = storageManager ? storageManager->getSessionKey(peerUid) : QByteArray();
+    if (peerKey.isEmpty()) {
+        qWarning() << "Нет попарного ключа для" << peerUid << ", не могу отправить групповой ключ";
+        return;
+    }
+
+    // Шифруем групповой ключ попарным ключом
+    QByteArray iv = KuznyechikWrapper::randomIv();
+    QByteArray encryptedKey = KuznyechikWrapper::encrypt(groupKey, peerKey, iv);
+    QString encryptedKeyBase64 = QString::fromLatin1((iv + encryptedKey).toBase64());
+
+    QString packetText = QString("%1;GROUP_KEY;%2;%3;%4;%5\n")
+                             .arg(myNickname)
+                             .arg(chatId)
+                             .arg(QString::fromUtf8(localUniqueId) + "_key") // msgId не критичен
+                             .arg(QString::fromUtf8(localUniqueId))
+                             .arg(encryptedKeyBase64);
+
+    sendPacketToPeer(peerUid, packetText);
+    qDebug() << "СЕТЬ: групповой ключ для" << chatId << "отправлен" << peerUid;
 }

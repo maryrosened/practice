@@ -51,8 +51,7 @@ QT += sql
 RESOURCES += \
     style.qrc
 
-DISTFILES += \
-    encryptor/test.txt
-
 INCLUDEPATH += $$PWD/libsodium
 LIBS += -L$$PWD/libsodium -lsodium
+
+RC_ICONS = icon.ico

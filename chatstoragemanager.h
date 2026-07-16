@@ -65,6 +65,10 @@ public:
     bool saveKxKeyPair(const QByteArray &pub, const QByteArray &priv);
     bool loadKxKeyPair(QByteArray &pub, QByteArray &priv);
 
+    //ключи для 3+
+    bool saveGroupKey(const QString &chatId, const QByteArray &key);
+    QByteArray loadGroupKey(const QString &chatId);
+
 private:
     DatabaseManager *dbManager;
 

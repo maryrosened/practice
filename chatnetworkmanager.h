@@ -39,6 +39,9 @@ public:
     void requestProfileFromPeer(const QString &peerName);
     void setStorageManager(ChatStorageManager *manager);
     void sendMyPubKeyToPeer(QTcpSocket *socket);
+    void sendRawPacket(const QString &peerUid, const QString &packetText) {
+        sendPacketToPeer(peerUid, packetText);
+    }
 
 signals:
     // Сигналы для связи с UI (MainWindow будет их ловить)
@@ -46,6 +49,7 @@ signals:
     void messageReceived(const QString &chatKey, const QString &sender, const QString &message, const QString &msgId);
     void peerOnlineChanged(const QByteArray &id, const QString &name, const QHostAddress &ip, bool isOnline);
     void profileReceived(const QString &uid, const QString &name, const QString &aboutMe);
+    void groupInviteReceived(const QString &chatId, const QStringList &members);
 private slots:
     // Внутренние сетевые слоты менеджера
     void onNewTcpConnection();
@@ -58,6 +62,9 @@ private slots:
 private:
     void updateNetworkAddresses();
     void flushOfflineBufferTo(QTcpSocket *socket, const QString &peerName);
+    //ключи для групповых чатов
+    void sendGroupKeyToPeer(const QString &peerUid, const QString &chatId, const QByteArray &groupKey);
+    void sendPacketToPeer(const QString &peerUid, const QString &packetText);
 
 private:
 
@@ -84,6 +91,10 @@ private:
     //генерация ключей (для 2)
     QByteArray myKxPub;
     QByteArray myKxPriv;
+
+    //генерация ключей 3+
+    QHash<QString, QByteArray> groupKeys;
+    QByteArray generateGroupKey(); // случайный 32-байтовый ключ
 
     // Константы конфигурации сети
     static const qint32 broadcastInterval = 2000;

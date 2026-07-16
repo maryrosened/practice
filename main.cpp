@@ -13,6 +13,8 @@ int main(int argc, char *argv[])
 
     QApplication a(argc, argv);
 
+    a.setWindowIcon(QIcon(":/icon.jpg"));
+
     QFile styleFile(":/style.qss");   // двоеточие = "искать в ресурсах", а не на диске
     if (styleFile.open(QFile::ReadOnly | QFile::Text)) {
         a.setStyleSheet(styleFile.readAll());

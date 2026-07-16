@@ -189,3 +189,14 @@ bool ChatStorageManager::loadKxKeyPair(QByteArray &pub, QByteArray &priv)
 {
     return dbManager->loadKxKeyPair(pub, priv);
 }
+
+//групповые ключи
+bool ChatStorageManager::saveGroupKey(const QString &chatId, const QByteArray &key)
+{
+    return dbManager->saveGroupKey(chatId, key);
+}
+
+QByteArray ChatStorageManager::loadGroupKey(const QString &chatId)
+{
+    return dbManager->loadGroupKey(chatId);
+}

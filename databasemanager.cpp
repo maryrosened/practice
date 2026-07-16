@@ -99,6 +99,13 @@ bool DatabaseManager::createTables()
                "id INTEGER PRIMARY KEY CHECK (id=1),"
                "pub_key BLOB, priv_key BLOB)");
 
+    // Таблица групповых ключей
+    ok &= query.exec(
+        "CREATE TABLE IF NOT EXISTS group_keys ("
+        "chat_id TEXT PRIMARY KEY,"
+        "key_data BLOB NOT NULL)"
+        );
+
     // Индексы для ускорения
     ok &= query.exec("CREATE INDEX IF NOT EXISTS idx_messages_chat_id ON messages(chat_id)");
     ok &= query.exec("CREATE INDEX IF NOT EXISTS idx_messages_timestamp ON messages(timestamp)");
@@ -171,6 +178,9 @@ bool DatabaseManager::removeChat(const QString &chatId)
         q2.bindValue(":id", chatId);
         q2.exec();
         q2.prepare("DELETE FROM group_members WHERE chat_id = :id");
+        q2.bindValue(":id", chatId);
+        q2.exec();
+        q2.prepare("DELETE FROM group_keys WHERE chat_id = :id");
         q2.bindValue(":id", chatId);
         q2.exec();
     }
@@ -441,4 +451,25 @@ bool DatabaseManager::loadKxKeyPair(QByteArray &pub, QByteArray &priv)
         return !pub.isEmpty() && !priv.isEmpty();
     }
     return false;
+}
+
+//групповые ключи
+bool DatabaseManager::saveGroupKey(const QString &chatId, const QByteArray &key)
+{
+    QSqlQuery query(db);
+    query.prepare("INSERT OR REPLACE INTO group_keys (chat_id, key_data) VALUES (:id, :key)");
+    query.bindValue(":id", chatId);
+    query.bindValue(":key", key);
+    return query.exec();
+}
+
+QByteArray DatabaseManager::loadGroupKey(const QString &chatId)
+{
+    QSqlQuery query(db);
+    query.prepare("SELECT key_data FROM group_keys WHERE chat_id = :id");
+    query.bindValue(":id", chatId);
+    if (query.exec() && query.next()) {
+        return query.value(0).toByteArray();
+    }
+    return QByteArray();
 }
